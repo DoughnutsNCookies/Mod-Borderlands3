@@ -21,11 +21,13 @@ MACHINE = "/Game/InteractiveObjects/SlotMachine/_Shared/_Design/BPIO_SlotMachine
 
 NORMAL_LUCK = "Normal luck"
 SEEIN_DEAD = "Seein' Dead (Zane)"
+BEST_SEEIN_DEAD = "Best Seein' Dead (Zane)"
 # What each choice is called in the game's prize tables.
 PRIZES: dict[str, dict[str, str]] = {
     "ClapTrap": {
         "Legendary class mod": "ClassMod_Legendary",
         SEEIN_DEAD: "ClassMod_Legendary",
+        BEST_SEEIN_DEAD: "ClassMod_Legendary",
         "Character skin": "PlayerSkin",
         "Character head": "PlayerHead",
         "Room decoration": "RoomDecoration",
@@ -57,9 +59,21 @@ PRIZES: dict[str, dict[str, str]] = {
 }
 ANY_OTHER = "Legendary"
 # Choices that are one exact item. The machine's prize is a box of loot, so this is put in the box.
-EXACT_ITEMS = {
-    SEEIN_DEAD: "/Game/PatchDLC/Dandelion/Gear/CM/_D/PartSets/_U/OPE/"
-    "InvBalD_CM_Operative_DLC1.InvBalD_CM_Operative_DLC1",
+SEEIN_DEAD_ITEM = (
+    "/Game/PatchDLC/Dandelion/Gear/CM/_D/PartSets/_U/OPE/"
+    "InvBalD_CM_Operative_DLC1.InvBalD_CM_Operative_DLC1"
+)
+EXACT_ITEMS = {SEEIN_DEAD: SEEIN_DEAD_ITEM, BEST_SEEIN_DEAD: SEEIN_DEAD_ITEM}
+# What to roll for each kind of part: two main stats, another stat, and five skill points.
+STAT, SKILL = "ClassMod_Part_Stat_", "ClassMod_Part_Skill_Operative_"
+ROLLS: dict[str, dict[int, list[str]]] = {
+    BEST_SEEIN_DEAD: {
+        3: [f"{STAT}Primary_WeaponDamage", f"{STAT}Primary_CritDamage"],
+        4: [f"{STAT}Secondary_FireRate"],
+        5: [f"{SKILL}PlayingDirty_dlc1"] * 2
+        + [f"{SKILL}Donnybrook_dlc1"] * 2
+        + [f"{SKILL}ViolentViolence_dlc1"],
+    }
 }
 OUR_LIST = "LuckySlots_OneItem"
 
@@ -73,7 +87,8 @@ claptrap = choose(
     "Claptrap machine",
     "ClapTrap",
     "The prize every spin wins on the Claptrap machine. A legendary class mod can be for any character."
-    " Seein' Dead needs the Handsome Jackpot DLC.",
+    " Seein' Dead needs the Handsome Jackpot DLC. The best one has 2 Playin' Dirty, 2 Donnybrook,"
+    " 1 Violent Violence, weapon damage, critical damage and fire rate.",
 )
 loot_boxer = choose(
     "Loot Boxer",
@@ -95,6 +110,11 @@ class State:
     reels_wanted: bool = False
     filled: WeakPointer = WeakPointer()  # the box we put one item in
     lists_made: int = 0
+    # The item whose parts we picked, and how to undo it: parts that swapped places, and how many of
+    # each kind there were.
+    rolled: WeakPointer = WeakPointer()
+    swaps: list[tuple[int, int]] = []
+    counts: dict[int, int] = {}
 
 
 def read_prize(machine: UObject) -> dict[str, Any]:
@@ -104,17 +124,57 @@ def read_prize(machine: UObject) -> dict[str, Any]:
 
 
 def wanted_prize(machine: UObject) -> tuple[str | None, str | None]:
-    """Part of the name of the prize to win, and the exact item if one was chosen. None leaves it to
+    """Part of the name of the prize to win, and the choice if it's one exact item. None leaves it to
     luck."""
     table = machine.SlotMachinePrizes.Name if machine.SlotMachinePrizes else ""
     for name, option in CHOICES.items():
         if name.lower() in table.lower() or name == "HiJinx" and "hijinx" in machine.Class.Name.lower():
-            return PRIZES[name].get(option.value), EXACT_ITEMS.get(option.value)
+            return PRIZES[name].get(option.value), option.value if option.value in EXACT_ITEMS else None
     return ANY_OTHER, None
+
+
+def swap(parts: Any, a: int, b: int) -> None:
+    parts[a].PartData, parts[b].PartData = parts[b].PartData, parts[a].PartData
+
+
+def pick_parts(item: UObject, rolls: dict[int, list[str]]) -> None:
+    """Leaves the game only these parts to pick from. It ignores the odds when it picks several of a
+    kind, so this moves them to the front of the list and shortens it."""
+    kinds, parts = item.RuntimePartList.PartTypeTOC, item.RuntimePartList.AllParts
+    places = {}
+    for kind, names in rolls.items():
+        start, count = kinds[kind].StartIndex, kinds[kind].NumParts
+        order = [parts[i].PartData.Name for i in range(start, start + count)]
+        for front, name in enumerate(names):
+            if name not in order[front:]:
+                logging.warning(f"[Lucky Slots] no {name} in your game, so this one is random")
+                return
+            found = order.index(name, front)
+            order[front], order[found] = order[found], order[front]
+            places.setdefault(kind, []).append((start + front, start + found))
+    State.rolled, State.swaps, State.counts = WeakPointer(item), [], {}
+    for kind, moves in places.items():
+        for a, b in moves:
+            swap(parts, a, b)
+            State.swaps.append((a, b))
+        State.counts[kind] = kinds[kind].NumParts
+        kinds[kind].NumParts = len(moves)
+
+
+def put_parts_back() -> None:
+    item, swaps, counts = State.rolled(), State.swaps, State.counts
+    State.rolled, State.swaps, State.counts = WeakPointer(), [], {}
+    if item is None:
+        return
+    for a, b in reversed(swaps):
+        swap(item.RuntimePartList.AllParts, a, b)
+    for kind, count in counts.items():
+        item.RuntimePartList.PartTypeTOC[kind].NumParts = count
 
 
 def put_back() -> None:
     """Gives the box its own list back. Ours has kept hold of it."""
+    put_parts_back()
     box = State.filled()
     State.filled = WeakPointer()
     if box is None:
@@ -125,11 +185,11 @@ def put_back() -> None:
                 part.ItemPool = part.ItemPool.BalancedItems[1].ItemPoolData
 
 
-def fill(box: UObject, path: str) -> None:
+def fill(box: UObject, choice: str) -> None:
     """Makes this item the only thing in the box. The list that was in it is used by other loot in the
     game, so this puts a changed copy in the box instead."""
     try:
-        item = unrealsdk.find_object("InventoryBalanceData", path)
+        item = unrealsdk.find_object("InventoryBalanceData", EXACT_ITEMS[choice])
     except ValueError:
         logging.warning("[Lucky Slots] that item isn't in your game, so this is a normal prize")
         return
@@ -151,6 +211,8 @@ def fill(box: UObject, path: str) -> None:
             second.ItemPoolData = own  # never picked, but the game won't unload it
             part.ItemPool = ours
             State.filled = WeakPointer(box)
+    if choice in ROLLS:
+        pick_parts(item, ROLLS[choice])
 
 
 def is_wanted(prize: dict[str, Any], wanted: str) -> bool:
@@ -214,6 +276,12 @@ def on_reels_start(
         return None
     State.reels_wanted = True
     return Block
+
+
+@hook("/Script/Engine.PlayerController:ServerNotifyLoadedWorld", Type.POST)
+def on_map_loaded(_obj: UObject, _args: WrappedStruct, _ret: Any, _func: BoundFunction) -> None:
+    # Loot from anywhere else is as random as always.
+    put_back()
 
 
 def on_disable() -> None:

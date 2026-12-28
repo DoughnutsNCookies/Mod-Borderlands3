@@ -132,10 +132,46 @@ u.construct_object = lambda _cls, _outer, name, template_obj: NS(
 installed = [True]
 
 
+class Item:
+    """Seein' Dead's parts, in the game's order."""
+
+    def __init__(self):
+        stats = "WeaponDamage FireRate CritDamage Accuracy AreaDamage".split()
+        kinds = [["Character"], ["Seein"], ["Rarity"], [f"ClassMod_Part_Stat_Primary_{s}" for s in stats],
+                 [f"ClassMod_Part_Stat_Secondary_{s}" for s in reversed(stats)],
+                 [f"ClassMod_Part_Skill_Operative_{s}_dlc1" for s in ("ViolentViolence", "Donnybrook", "PlayingDirty") for _ in range(5)]]
+        toc, parts = [], []
+        for names in kinds:
+            toc.append(NS(StartIndex=len(parts), NumParts=len(names)))
+            parts += [NS(PartData=NS(Name=name)) for name in names]
+        self.RuntimePartList = NS(PartTypeTOC=[*toc, NS(StartIndex=-1, NumParts=0)], AllParts=parts)
+
+    def __repr__(self):
+        return "Seein' Dead"
+
+    def roll(self):
+        """As the game does it: the odds don't matter, and no part is picked twice."""
+        picked = []
+        for kind, count in ((3, 2), (4, 1), (5, 5)):
+            t_ = self.RuntimePartList.PartTypeTOC[kind]
+            some = random.sample(self.RuntimePartList.AllParts[t_.StartIndex : t_.StartIndex + t_.NumParts], count)
+            picked += sorted(x.PartData.Name.removeprefix("ClassMod_Part_") for x in some)
+        return picked
+
+    def layout(self):
+        r_ = self.RuntimePartList
+        return [x.PartData.Name for x in r_.AllParts], [(x.StartIndex, x.NumParts) for x in r_.PartTypeTOC]
+
+
+ITEM = Item()
+normal = ITEM.layout()
+
+
 def find_object(_cls, path):
     if not installed[0]:
         raise ValueError(path)
-    return path.rsplit(".", 1)[1]
+    assert path.endswith(".InvBalD_CM_Operative_DLC1")
+    return ITEM
 
 
 u.find_object = find_object
@@ -162,7 +198,7 @@ claptrap.OnRep_Prize = with_box
 ls.MOST_SECONDS, ls.MOST_DRAWS = 0.3, 5000
 for _ in range(3):  # spinning again doesn't stack copies
     spin(ls.SEEIN_DEAD)
-    assert claptrap.reels == [box.Name] and inside() == ["InvBalD_CM_Operative_DLC1"]
+    assert claptrap.reels == [box.Name] and inside() == [ITEM]
 assert contents(shared) == list(people), "the list other loot uses is untouched"
 spin("Legendary class mod")
 assert box.DefaultLoot[0].ItemAttachments[0].ItemPool is shared
@@ -172,6 +208,30 @@ assert box.DefaultLoot[0].ItemAttachments[0].ItemPool is shared, "also when it's
 spin(ls.SEEIN_DEAD)
 ls.on_disable()
 assert box.DefaultLoot[0].ItemAttachments[0].ItemPool is shared, "and when the mod is turned off"
+
+# The best rolls: the same every time, and only from this machine
+BEST = ["Stat_Primary_CritDamage", "Stat_Primary_WeaponDamage", "Stat_Secondary_FireRate",
+        "Skill_Operative_Donnybrook_dlc1", "Skill_Operative_Donnybrook_dlc1", "Skill_Operative_PlayingDirty_dlc1",
+        "Skill_Operative_PlayingDirty_dlc1", "Skill_Operative_ViolentViolence_dlc1"]
+assert ITEM.layout() == normal
+for _ in range(3):
+    spin(ls.BEST_SEEIN_DEAD)
+    assert inside() == [ITEM]
+    for _ in range(20):
+        assert ITEM.roll() == BEST
+assert sorted(ITEM.layout()[0]) == sorted(normal[0]), "no part is lost"
+for undo in (lambda: spin(ls.SEEIN_DEAD), lambda: spin(ls.NORMAL_LUCK), ls.on_disable,
+             lambda: ls.on_map_loaded(None, None, None, None)):
+    spin(ls.BEST_SEEIN_DEAD)
+    assert ITEM.layout() != normal
+    undo()
+    assert ITEM.layout() == normal, "random again"
+assert len({tuple(ITEM.roll()) for _ in range(50)}) > 10
+# A part that isn't in the game: nothing half changed, and still Seein' Dead
+saved, ls.ROLLS[ls.BEST_SEEIN_DEAD] = ls.ROLLS[ls.BEST_SEEIN_DEAD], {4: ["ClassMod_Part_Stat_Secondary_FireRate"], 5: ["Gone"]}
+spin(ls.BEST_SEEIN_DEAD)
+assert ITEM.layout() == normal and inside() == [ITEM]
+ls.ROLLS[ls.BEST_SEEIN_DEAD] = saved
 installed[0] = False  # no DLC
 spin(ls.SEEIN_DEAD)
 assert inside() == list(people) and claptrap.reels == [box.Name], "still a legendary class mod"
