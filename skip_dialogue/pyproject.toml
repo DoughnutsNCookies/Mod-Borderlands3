@@ -1,0 +1,11 @@
+[project]
+name = "skip_dialogue"
+version = "0.1.1"
+authors = [{ name = "Sean" }]
+description = "Press Y while someone is talking to jump to the next subtitle."
+
+[tool.sdkmod]
+name = "Skip Dialogue"
+supported_games = ["BL3"]
+coop_support = "ClientSide"
+auto_enable = true

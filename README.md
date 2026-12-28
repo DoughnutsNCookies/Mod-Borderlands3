@@ -10,6 +10,7 @@ Sean's personal Borderlands 3 mods, for playing the story without the chores. Th
 | **Driving Zoom** | Zooms the minimap out while you're in a vehicle. |
 | **Quick Travel** | Skips the 6.5-second purple tunnel when you fast travel. Loading screens between maps are not affected. |
 | **Unlimited Boost** | Boost never runs out in the vehicle you're in. |
+| **Skip Dialogue** | Press Y while someone is talking to jump to the next subtitle. |
 
 Each one can be turned on and off on its own in the game's Mods menu, which also has their settings.
 
@@ -37,6 +38,13 @@ The main mission is an orange diamond. Side missions are pink, lime, purple and 
 - The game's missions are only read, never changed.
 
 `logic.py` decides what to show and has no game code in it, so it can be tested on its own. `make_icons.py` redraws the icons (needs Pillow).
+
+## Skip Dialogue
+
+- A long line is shown as several subtitles, and each press moves the voice to the next one. On the last one it goes to the next person's line.
+- Conversations are never cancelled, so missions that wait for them still continue.
+- Y is also the game's text chat key. The mod only takes it while someone is talking or their subtitle is still up. It can be changed in the Mods menu.
+- Cinematics are not affected: they use their own sound.
 
 ## Going back to an earlier save
 
