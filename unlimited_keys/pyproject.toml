@@ -1,0 +1,11 @@
+[project]
+name = "unlimited_keys"
+version = "0.1.0"
+authors = [{ name = "Sean" }]
+description = "Tops your golden and diamond keys back up whenever they run low."
+
+[tool.sdkmod]
+name = "Unlimited Keys"
+supported_games = ["BL3"]
+coop_support = "ClientSide"
+auto_enable = true
