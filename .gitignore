@@ -1,0 +1,10 @@
+# Personal: save files, where the game is installed, and what the SDK added to it
+save-backups/
+game-path.txt
+sdk-*-installed-files.txt
+
+# Scratch files for trying things in the running game
+dev/
+
+__pycache__/
+*.pyc

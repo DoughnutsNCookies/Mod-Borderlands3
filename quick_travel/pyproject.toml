@@ -1,0 +1,11 @@
+[project]
+name = "quick_travel"
+version = "0.1.0"
+authors = [{ name = "Sean" }]
+description = "Skips the purple tunnel when you fast travel, and the wait before you can move again."
+
+[tool.sdkmod]
+name = "Quick Travel"
+supported_games = ["BL3"]
+coop_support = "ClientSide"
+auto_enable = true

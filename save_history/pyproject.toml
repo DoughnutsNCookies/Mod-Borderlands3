@@ -1,0 +1,11 @@
+[project]
+name = "save_history"
+version = "0.2.0"
+authors = [{ name = "Sean" }]
+description = "Saves every few minutes and keeps a copy of each save, so you can go back to an earlier point. Press F6 to save a copy now."
+
+[tool.sdkmod]
+name = "Save History"
+supported_games = ["BL3"]
+coop_support = "ClientSide"
+auto_enable = true

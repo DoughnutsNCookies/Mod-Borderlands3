@@ -1,0 +1,215 @@
+"""Checks when Mission Markers looks for markers, using a fake game clock."""
+
+import importlib
+import sys
+import types
+from pathlib import Path
+from types import SimpleNamespace as NS
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).parents[1]))
+
+
+class Weak:
+    def __init__(self, obj=None):
+        self.obj = obj
+
+    def __call__(self):
+        return self.obj
+
+
+class Generic:
+    def __class_getitem__(cls, _item):
+        return cls
+
+    def __init__(self, _name, value, *_a, **_kw):
+        self.value = value
+
+
+u = types.ModuleType("unrealsdk")
+u.logging = NS(info=lambda m: None, error=print)
+u.make_struct = None
+h = types.ModuleType("unrealsdk.hooks")
+h.Type = NS(PRE=0, POST=1)
+r = types.ModuleType("unrealsdk.unreal")
+r.BoundFunction = r.UObject = r.WrappedStruct = object
+r.WeakPointer = Weak
+b = types.ModuleType("mods_base")
+b.hook = lambda *_a: lambda f: f
+b.build_mod = lambda: None
+b.BoolOption = b.HiddenOption = Generic
+b.get_pc = lambda possibly_loading=False: pc
+sys.modules |= {"unrealsdk": u, "unrealsdk.hooks": h, "unrealsdk.unreal": r, "mods_base": b}
+mm = importlib.import_module("mission_markers")
+
+clock, looks = [100.0], []
+mm.time = NS(monotonic=lambda: clock[0])
+parts = [0] * 20
+viewer = NS(MinimapSpringArm=NS(TargetArmLength=5000.0), bEchoMenuOpen=False, bShowingZoneMap=False)
+pc = NS(SpawnedZoneMap=viewer, Pawn=NS(), Outer=NS(Outer=NS(Levels=parts)))
+quests, loaded = {"Main"}, {"Main"}  # accepted, and the ones whose markers are in the map
+mm.signature = lambda _pc: tuple(sorted(quests))
+mm.attempt = lambda *_a: None
+
+
+def look(_pc):
+    looks.append(round(clock[0] - since[0], 1))
+    mm.State.missions = dict.fromkeys(quests)
+    mm.State.markers = {q: NS(mission=q) for q in quests & loaded}
+
+
+mm.look = look
+since = [100.0]
+
+
+def play(seconds):
+    since[0] = clock[0]
+    looks.clear()
+    for _ in range(int(seconds * 20)):
+        clock[0] += 0.05
+        mm.update()
+    return list(looks)
+
+
+mm.start()
+play(120)
+assert play(300) == [], "never looks while nothing changes"
+
+# Accept a mission whose part of the map loads after 11 seconds
+quests.add("HeadCase")
+play(11)
+assert "HeadCase" not in mm.State.markers
+parts.append(0)
+loaded.add("HeadCase")
+found = play(5)
+assert "HeadCase" in mm.State.markers and found[0] < 0.8, found
+assert play(100) == [], "and then it stops looking"
+
+# A character who appears late, without any part of the map loading
+quests.add("Talk")
+play(20)
+loaded.add("Talk")
+play(10)
+assert "Talk" in mm.State.markers
+
+# A mission with no marker anywhere: it gives up
+quests.add("Nowhere")
+tries = play(60)
+assert 5 <= len(tries) <= 7 and play(300) == [], tries
+
+# Opening the menu always looks straight away
+viewer.bEchoMenuOpen = True
+assert play(5) == [0.1] or len(looks) == 1
+
+# ---- Colours: the game reuses one icon for whichever mission is tracked
+V = lambda x=0.0, y=0.0, z=0.0: NS(X=x, Y=y, Z=z)
+mm.make_struct = lambda _name, **kw: NS(**kw)
+mm.State.tinted = {}
+mm.State.looks = {"Main": 0, "Gold": 1, "Head": 2}
+
+
+class Icon:
+    def __init__(self, name):
+        self.name, self.colour, self.size = name, None, 100
+
+    def _path_name(self):
+        return self.name
+
+    def SetScale(self, x, y):
+        assert x == y
+        self.size = x
+
+    def SetColorTransform(self, t):
+        self.colour = None if t.Multiply.R else (t.Add.R, t.Add.G, t.Add.B) if t.Multiply.A else "hidden"
+
+
+rgb = lambda i: tuple(c / 255 for c in mm.COLOURS[i][1])
+shared = Icon("pooled")
+for mission, number in (("Gold", 1), ("Head", 2), ("Gold", 1), ("Main", 0)):
+    mm.tint(shared, mission)
+    assert shared.colour == rgb(number), (mission, shared.colour)
+mm.tint(shared, None)
+assert shared.colour is None
+
+# ---- Minimap: every other quest stays on it, whichever one is tracked
+entries, waiting = [], []
+
+
+def begin(component):
+    p = component.MinimapIconProperties
+    # The real game quietly ignores an icon without all of these.
+    if not (getattr(p, "bClampRadarEdge", False) and p.TargetActor and p.ZoneMapPOIData.PointOfInterestType):
+        return
+    waiting.append(NS(TrackedType=0, bStaticIconLocation=True, IconFrameName="Waypoint", bClampRadarEdge=False,
+                      IconLocation=V(), TargetActor=p.TargetActor, IconInstance=Icon(f"i{len(entries) + len(waiting)}")))
+
+
+widget = NS(TrackedIcons=entries, OnMinimapIconComponentBeginTracking=begin)
+u.construct_object = lambda *_a: NS(MinimapIconProperties=NS(ZoneMapPOIData=NS(), IconLocation=V()))
+u.find_object = lambda *_a: "poi"
+mm.current = lambda *_a: widget
+mm.tracked_icons = lambda: []
+pc.Pawn = NS(K2_GetActorLocation=lambda: V())
+
+
+def marker(mission, x, y, slot):
+    place = Weak(NS(K2_GetComponentLocation=lambda: V(x, y)))
+    return mm.Marker(mission, place, 0.0, slot=slot, map_icon=Weak(NS()))
+
+
+def minimap(*markers):
+    mm.State.markers = {str(i): m for i, m in enumerate(markers)}
+    for _ in range(12):
+        clock[0] += 0.25
+        mm.update_minimap(clock[0])
+        entries.extend(waiting)
+        waiting.clear()
+    return [e for e in entries if e.IconInstance.colour != "hidden"]
+
+
+main, gold, head = (marker(m, 90000.0, 0.0, s) for s, m in enumerate(("Main", "Gold", "Head")))
+seen = minimap(main, gold)
+assert [e.IconInstance.colour for e in seen] == [rgb(0), rgb(1)] and all(e.bClampRadarEdge for e in seen)
+assert len({round(e.IconLocation.Y) for e in seen}) == 2, "side by side, not stacked"
+assert all(e.TargetActor is None for e in seen), "or the game would ignore those places"
+seen = minimap(main, head)  # switched to tracking Gold
+assert [e.IconInstance.colour for e in seen] == [rgb(0), rgb(2)] and len(entries) == 2, "reuses its icons"
+assert len(minimap(main)) == 1 and not entries[1].bClampRadarEdge, "spares are hidden"
+assert len(minimap(main, gold, head)) == 3 and len(entries) == 3
+near = minimap(marker("Gold", 3000.0, 0.0, 0))
+assert (near[0].IconLocation.X, near[0].IconLocation.Y) == (3000.0, 0.0), "exact when close"
+assert minimap() == []
+
+# ---- Sizes: the closest is the biggest, including the game's own marker for the tracked quest
+def theirs(x, area=False, radius=0, kind=1):
+    guid = NS(A=7, B=8) if kind == 1 else NS(A=1, B=1)
+    return NS(TrackedType=kind, bStaticIconLocation=True, IconFrameName="Waypoint", TargetGuid=guid, TargetActor=None,
+              IconLocation=V(x), bIsAreaWaypoint=area, WaypointRadius=radius, IconInstance=Icon("theirs"))
+
+
+mm.tracked_icons = lambda: [NS(IconGuid=NS(A=7, B=8))]
+tracked = theirs(10000.0)
+entries.append(tracked)
+far, further = marker("Gold", 40000.0, 0.0, 0), marker("Head", 90000.0, 0.0, 0)
+minimap(far, further)
+of = lambda m: next(e.IconInstance.size for e in entries if e.IconInstance.colour == rgb({"Gold": 1, "Head": 2}[m.mission]))
+assert tracked.IconInstance.size == 115 > of(far) > of(further) >= 55
+tracked.IconLocation.X = 200000.0  # drive away from it, so another is closest
+minimap(far, further)
+assert of(far) == 115 > of(further) > tracked.IconInstance.size
+# Inside a search area the game draws a circle, which must keep its real size
+tracked.bIsAreaWaypoint, tracked.WaypointRadius, tracked.IconLocation.X = True, 1500, 3000.0
+minimap(far, further)
+assert tracked.IconInstance.size == 100 and of(far) < 115
+# An icon the game reuses for something else goes back to normal
+tracked.IconLocation.X = 100000.0
+minimap(far, further)
+assert tracked.IconInstance.size < 115
+tracked.TrackedType, tracked.TargetGuid = 2, NS(A=1, B=1)
+minimap(far, further)
+assert tracked.IconInstance.size == 100 and tracked.IconInstance.colour is None
+mm.size_by_distance.value = False
+minimap(far, further)
+assert of(far) == of(further) == 100
+mm.size_by_distance.value = True
+print("Mission Markers timing, sizes, colours and minimap: all checks passed")

@@ -1,0 +1,11 @@
+[project]
+name = "unlimited_boost"
+version = "0.1.0"
+authors = [{ name = "Sean" }]
+description = "Boost never runs out in any vehicle you're driving."
+
+[tool.sdkmod]
+name = "Unlimited Boost"
+supported_games = ["BL3"]
+coop_support = "HostOnly"
+auto_enable = true

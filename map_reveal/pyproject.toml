@@ -1,0 +1,11 @@
+[project]
+name = "map_reveal"
+version = "0.3.0"
+authors = [{ name = "Sean" }]
+description = "Clears the map fog and shows every point of interest as soon as you load into a map, and opens the big map zoomed out. Press F7 to run it again."
+
+[tool.sdkmod]
+name = "Map Reveal"
+supported_games = ["BL3"]
+coop_support = "HostOnly"
+auto_enable = true
