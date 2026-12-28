@@ -62,14 +62,34 @@ sd.Voice = FakeVoice
 
 def person(length, at=0.0, playing=True, callout=False, speaking=True, tells=True):
     line = NS(Style=NS(bCallout=callout))
-    who = NS(tells=tells, length=length, at=at, playing=playing, CurrentPerformance=NS(Performance=line if speaking else None))
+    who = NS(Name="someone", tells=tells, length=length, at=at, playing=playing, CurrentPerformance=NS(Performance=line if speaking else None))
     return who, NS(Speaker=who, Performance=line)
 
 
-def scene(*threads, shown=0.0, waiting=()):
-    widget = NS(SubtitleLifetime=shown, SubtitleLines=[NS(Duration=d) for d in waiting])
-    objects = {"dialogue": NS(DialogThreads=[t for _, t in threads]), "subtitles": widget}
-    sd.current = lambda name, _cls: objects[name]
+world = {}
+searches = []
+
+
+def find_all(cls, _exact):
+    searches.append(cls)
+    return world.get(cls, [])
+
+
+u.find_all = find_all
+
+
+def named(path, **fields):
+    return NS(_path_name=lambda: path, Name=path, **fields)
+
+
+def scene(*threads, shown=0.0, waiting=(), old=()):
+    """A new map, with whatever is left of `old` ones."""
+    widget = named("Subs", SubtitleLifetime=shown, SubtitleLines=[NS(Duration=d) for d in waiting])
+    system = named("Dialogue", DialogThreads=[t for _, t in threads])
+    default = named("Default__Dialogue", DialogThreads=None)
+    world[sd.DIALOGUE] = [default, system, *old]
+    world[sd.SUBTITLES] = [widget]
+    sd.found.clear()
     return widget
 
 
@@ -114,9 +134,28 @@ quiet = person(8.0, 2.0)
 scene(quiet)
 assert sd.on_skip() is Block and not quiet[0].playing
 
+# After travelling, the last map's dialogue is still around, empty or with someone who has gone
+gone = person(5.0, playing=False)
+scene(gone)
+sd.on_skip()
+before = world[sd.DIALOGUE][1]
+for old in (before, named("Older", DialogThreads=[])):
+    zane = person(9.26, 1.0)
+    widget = scene(zane, shown=6.21, waiting=[2.05], old=[old])
+    sd.found[sd.DIALOGUE] = [Weak(old)]
+    assert sd.on_skip() is Block
+    assert 7 < zane[0].at < 7.21, "the voice moves too, not only the subtitle"
+
+# Pressing again in the same conversation doesn't search the whole game again
+searches.clear()
+widget.SubtitleLifetime = 6.0
+zane[0].at = 1.0
+assert sd.on_skip() is Block and not searches
+
 # A map is loading, or something breaks: the key is left alone and the game carries on
-sd.current = lambda *_a: None
+world.clear()
+sd.found.clear()
 assert sd.on_skip() is None and not errors
-sd.current = lambda *_a: NS()
+world[sd.DIALOGUE] = [named("Broken")]
 assert sd.on_skip() is None and len(errors) == 1
 print("Skip Dialogue: all checks passed")

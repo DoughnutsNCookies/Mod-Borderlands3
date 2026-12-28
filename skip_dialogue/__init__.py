@@ -29,23 +29,24 @@ ALMOST_OVER = 0.01
 TOO_SHORT = 0.5
 
 
-class State:
-    dialogue: WeakPointer = WeakPointer()
-    subtitles: WeakPointer = WeakPointer()
+DIALOGUE = "DialogControlSystem"
+SUBTITLES = "GFxSubtitlesWidget"
+found: dict[str, list[WeakPointer]] = {}
 
 
 def log(message: str) -> None:
     logging.info(f"[Skip Dialogue] {message}")
 
 
-def current(name: str, cls: str) -> UObject | None:
-    """The game's one object of this class. It's replaced when a map loads."""
-    found = getattr(State, name)()
-    if found is None:
-        live = [o for o in unrealsdk.find_all(cls, False) if "Default__" not in o._path_name()]
-        found = live[-1] if live else None
-        setattr(State, name, WeakPointer(found) if found else WeakPointer())
-    return found
+def look_for(cls: str) -> None:
+    """Remembers the game's objects of this class. Takes about 25 ms, so it isn't done every time."""
+    live = [o for o in unrealsdk.find_all(cls, False) if "Default__" not in o._path_name()]
+    found[cls] = [WeakPointer(o) for o in live]
+
+
+def current(cls: str) -> list[UObject]:
+    """Each map has its own, and the last map's can still be around, so there may be several."""
+    return [o for o in (pointer() for pointer in found.get(cls, ())) if o is not None]
 
 
 class Voice:
@@ -88,32 +89,45 @@ def next_start(length: float, position: float, waiting: list[float]) -> float:
     return start if start > position else min(position + waiting[0], end)
 
 
-def talking() -> list[Voice]:
-    dialogue = current("dialogue", "DialogControlSystem")
-    voices = []
-    for thread in dialogue.DialogThreads if dialogue is not None else ():
+def talking() -> tuple[list[Voice], list[str]]:
+    """Everyone who's speaking, and why the others in the conversation don't count."""
+    voices, others = [], []
+    for thread in (t for system in current(DIALOGUE) for t in system.DialogThreads):
         speaker, line = thread.Speaker, thread.Performance
         # Lines waiting for their turn are in here too, and so are enemies' shouts.
-        if speaker is None or line is None or speaker.CurrentPerformance.Performance != line:
-            continue
-        if line.Style is not None and line.Style.bCallout:
-            continue
-        voice = Voice(speaker)
-        if voice.is_playing():
+        if speaker is None or line is None:
+            others.append("empty")
+        elif speaker.CurrentPerformance.Performance != line:
+            others.append(f"{speaker.Name} is waiting")
+        elif line.Style is not None and line.Style.bCallout:
+            others.append(f"{speaker.Name} is shouting")
+        elif not (voice := Voice(speaker)).is_playing():
+            others.append(f"{speaker.Name} is silent")
+        else:
             voices.append(voice)
-    return voices
+    return voices, others
+
+
+def subtitles() -> UObject | None:
+    """The subtitle on screen, if there is one."""
+    return next((w for w in current(SUBTITLES) if w.SubtitleLifetime > 0), None)
 
 
 def skip() -> bool:
     """Jumps to the next subtitle. Returns whether there was anything to skip."""
-    voices = talking()
-    widget = current("subtitles", "GFxSubtitlesWidget")
-    shown = widget is not None and widget.SubtitleLifetime > 0
+    voices, _ = talking()
+    if not voices or subtitles() is None:
+        # What was found before may belong to the last map.
+        look_for(DIALOGUE)
+        look_for(SUBTITLES)
+    voices, others = talking()
+    widget = subtitles()
+    shown = widget is not None
     if not voices:
         if shown:
             # They've finished speaking, but the subtitle is still up.
             widget.SubtitleLifetime = ALMOST_OVER
-            log("cleared a subtitle nobody is saying any more")
+            log(f"cleared a subtitle nobody is saying: {len(current(DIALOGUE))} dialogues, {others}")
         return shown
     waiting = [line.Duration for line in widget.SubtitleLines] if shown else []
     left = widget.SubtitleLifetime + sum(waiting) if shown else 0.0

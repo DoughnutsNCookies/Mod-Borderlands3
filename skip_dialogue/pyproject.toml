@@ -1,6 +1,6 @@
 [project]
 name = "skip_dialogue"
-version = "0.1.1"
+version = "0.1.2"
 authors = [{ name = "Sean" }]
 description = "Press Y while someone is talking to jump to the next subtitle."
 
