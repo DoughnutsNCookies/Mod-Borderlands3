@@ -46,7 +46,7 @@ clock, looks = [100.0], []
 mm.time = NS(monotonic=lambda: clock[0])
 parts = [0] * 20
 viewer = NS(MinimapSpringArm=NS(TargetArmLength=5000.0), bEchoMenuOpen=False, bShowingZoneMap=False)
-pc = NS(SpawnedZoneMap=viewer, Pawn=NS(), Outer=NS(Outer=NS(Levels=parts)))
+pc = NS(PlayerMissionComponent=None, SpawnedZoneMap=viewer, Pawn=NS(), Outer=NS(Outer=NS(Levels=parts)))
 quests, loaded = {"Main"}, {"Main"}  # accepted, and the ones whose markers are in the map
 mm.signature = lambda _pc: tuple(sorted(quests))
 mm.attempt = lambda *_a: None
@@ -187,7 +187,7 @@ def theirs(x, area=False, radius=0, kind=1):
               IconLocation=V(x), bIsAreaWaypoint=area, WaypointRadius=radius, IconInstance=Icon("theirs"))
 
 
-mm.tracked_icons = lambda: [NS(IconGuid=NS(A=7, B=8))]
+mm.tracked_icons = lambda: [NS(IconGuid=NS(A=7, B=8), MissionClass=NS())]
 tracked = theirs(10000.0)
 entries.append(tracked)
 far, further = marker("Gold", 40000.0, 0.0, 0), marker("Head", 90000.0, 0.0, 0)
@@ -212,4 +212,49 @@ mm.size_by_distance.value = False
 minimap(far, further)
 assert of(far) == of(further) == 100
 mm.size_by_distance.value = True
+
+# ---- Missions you could accept: they're never painted as the tracked one, and DLC ones are hidden
+offer = lambda a, data: NS(IconGuid=NS(A=a, B=1), MissionClass=None, IconData=NS(Name=data))
+pc.PlayerMissionComponent = NS(CachedMissionTracker=NS(ActiveIcons=[
+    NS(IconGuid=NS(A=7, B=8), MissionClass=NS(), IconData=NS(Name="UIData_WaypointIcon_Mission")),
+    offer(20, "UIData_MissionIcon_Available"), offer(21, "UIData_MissionIcon_Available_DLC")]))
+# The real functions, not the stand-ins above
+source = Path(mm.__file__).read_text(encoding="utf-8")
+start = source.index("def tracked_icons()")
+exec(compile(source[start : source.index("# ----", start)], "ids", "exec"), mm.__dict__)
+assert mm.tracked_ids() == {(7, 8)} and mm.dlc_offer_ids() == {(21, 1)}
+mm.State.tracked = "Main"
+
+
+class MapIcon:
+    def __init__(self, x):
+        self.at, self.SpriteTexture = V(x), "game's own"
+        self.StaticMesh = NS(bVisible=True)
+        self.StaticMesh.SetVisibility = lambda on, _c, m=self.StaticMesh: setattr(m, "bVisible", on)
+        self.now = "game's own"
+        self.SpriteMaterial = NS(K2_GetTextureParameterValue=lambda _n: self.now,
+                                 SetTextureParameterValue=lambda _n, t: setattr(self, "now", t))
+
+    def K2_GetActorLocation(self):
+        return self.at
+
+    def K2_SetActorLocation(self, place, *_a):
+        self.at = place
+
+
+on_map = lambda guid, x, kind: NS(IconGuid=NS(A=guid[0], B=guid[1]), IconActor=Weak(MapIcon(x)), IconLocation=V(x),
+                                  MissionWaypointEntry=NS(PointOfInterestType=NS(Name=kind)))
+tracked_one, normal, dlc = (on_map((7, 8), 10.0, "POI_MissionObjective"), on_map((20, 1), 20.0, "POI_MissionGiver"),
+                            on_map((21, 1), 30.0, "POI_MissionGiver_DLC"))
+viewer.MapStaticMissionIcons, viewer.MapDynamicMissionIcons = [tracked_one, normal, dlc], []
+mm.texture = lambda mission, tracked=False: f"{mission} tracked"
+mm.colour_tracked_map_icons(viewer, "Main")
+mm.hide_dlc_offers(viewer, True)
+assert [i.IconActor().now for i in (tracked_one, normal, dlc)] == ["Main tracked", "game's own", "game's own"]
+assert [i.IconActor().StaticMesh.bVisible for i in (tracked_one, normal, dlc)] == [True, True, False]
+assert dlc.IconActor().at.X > 1_000_000
+mm.hide_dlc_offers(viewer, False)
+assert dlc.IconActor().StaticMesh.bVisible and dlc.IconActor().at.X == 30.0, "comes back when turned off"
+mm.hide_dlc.value = False
+assert mm.dlc_offer_ids() == set()
 print("Mission Markers timing, sizes, colours and minimap: all checks passed")

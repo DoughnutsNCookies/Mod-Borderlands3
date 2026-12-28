@@ -13,6 +13,7 @@ Sean's personal Borderlands 3 mods, for playing the story without the chores. Th
 | **Skip Dialogue** | Press Y while someone is talking to jump to the next subtitle. |
 | **Unlimited Eridium** | Gives you 100,000 Eridium, and tops it back up when you have less than half of that. It stays with your character, even if you turn the mod off. |
 | **Unlimited Keys** | Gives you 999 golden keys and 999 diamond keys, and tops them back up when you have less than half. The game shares keys between all your characters. |
+| **Lucky Slots** | Every spin on the slot machines wins a legendary. |
 
 Each one can be turned on and off on its own in the game's Mods menu, which also has their settings.
 
@@ -37,6 +38,7 @@ The main mission is an orange diamond. Side missions are pink, lime, purple and 
 - Missions that continue on another map are marked at the exit that leads there. Several at one exit are placed side by side.
 - On the minimap, the closest marker is the biggest. "Size by distance" turns that off.
 - "Show in the world" turns off the markers you see while walking around.
+- The markers for starting a DLC are hidden. "Hide DLC mission offers" brings them back.
 - The game's missions are only read, never changed.
 
 `logic.py` decides what to show and has no game code in it, so it can be tested on its own. `make_icons.py` redraws the icons (needs Pillow).

@@ -57,6 +57,8 @@ FAR_AWAY = 9_000_000.0
 NORMAL, HIDDEN = -1, -2  # instead of a colour's number
 
 MISSION_POI = "/Game/GameData/ZoneMap/POI_Types/POI_MissionObjective.POI_MissionObjective"
+DLC_OFFER_POI = "POI_MissionGiver_DLC"
+DLC_OFFER_ICON = "UIData_MissionIcon_Available_DLC"
 POINT_ICON = "/Game/UI/InWorldContainer/UIData_WaypointIcon_Mission.UIData_WaypointIcon_Mission"
 
 
@@ -336,7 +338,24 @@ def wanted_markers() -> dict[str, Marker]:
 def tracked_icons() -> list[WrappedStruct]:
     pc = get_pc(possibly_loading=True)
     tracker = pc and pc.PlayerMissionComponent and pc.PlayerMissionComponent.CachedMissionTracker
-    return list(tracker.ActiveIcons) if tracker else []
+    # It also has the missions you could accept, which don't name a mission.
+    return [i for i in tracker.ActiveIcons if i.MissionClass is not None] if tracker else []
+
+
+def tracked_ids() -> set[tuple[int, int]]:
+    return {(i.IconGuid.A, i.IconGuid.B) for i in tracked_icons()}
+
+
+def dlc_offer_ids() -> set[tuple[int, int]]:
+    pc = get_pc(possibly_loading=True)
+    tracker = pc and pc.PlayerMissionComponent and pc.PlayerMissionComponent.CachedMissionTracker
+    if not tracker or not hide_dlc.value:
+        return set()
+    return {
+        (i.IconGuid.A, i.IconGuid.B)
+        for i in tracker.ActiveIcons
+        if i.IconData is not None and i.IconData.Name == DLC_OFFER_ICON
+    }
 
 
 # ---------------------------------------------------------------- drawing: shared
@@ -485,16 +504,35 @@ def update_map(viewer: UObject) -> None:
 
 
 def colour_tracked_map_icons(viewer: UObject, mission: str | None) -> None:
+    ids = tracked_ids()
     for icons in (viewer.MapStaticMissionIcons, viewer.MapDynamicMissionIcons):
         for info in icons:
             icon = deref(info.IconActor)
             material = icon and icon.SpriteMaterial
-            # Leave alone the "mission available" markers, which aren't for a tracked mission.
-            if not material or not info.bMissionTrackerIcon:
+            if not material:
                 continue
-            wanted = texture(mission, tracked=True) if mission else icon.SpriteTexture
-            if material.K2_GetTextureParameterValue("Texture") != wanted:
+            # The rest are missions you could accept, which keep the game's own icon.
+            theirs = mission and (info.IconGuid.A, info.IconGuid.B) in ids
+            wanted = texture(mission, tracked=True) if theirs else icon.SpriteTexture
+            if wanted and material.K2_GetTextureParameterValue("Texture") != wanted:
                 material.SetTextureParameterValue("Texture", wanted)
+
+
+def hide_dlc_offers(viewer: UObject, hide: bool) -> None:
+    """The markers for starting a DLC. Hiding one doesn't stop you from accepting its mission."""
+    for icons in (viewer.MapStaticMissionIcons, viewer.MapDynamicMissionIcons):
+        for info in icons:
+            kind = info.MissionWaypointEntry.PointOfInterestType
+            icon = deref(info.IconActor)
+            if icon is None or kind is None or kind.Name != DLC_OFFER_POI:
+                continue
+            here = info.IconLocation
+            # Moved as well, or its name would still pop up when you point at the empty spot.
+            place = make_struct("Vector", X=FAR_AWAY if hide else here.X, Y=here.Y, Z=here.Z)
+            if distance(icon.K2_GetActorLocation(), place) > 1000:
+                icon.K2_SetActorLocation(place, False, make_struct("HitResult"), True)
+            if bool(icon.StaticMesh.bVisible) == hide:
+                icon.StaticMesh.SetVisibility(not hide, False)
 
 
 # ---------------------------------------------------------------- drawing: in the world
@@ -537,11 +575,13 @@ def update_world(now: float) -> None:
         return
     show = show_in_world.value
     ours = {}
-    game_ids = {(i.IconGuid.A, i.IconGuid.B) for i in tracked_icons()}
+    game_ids, dlc_offers = tracked_ids(), dlc_offer_ids()
     for icon in container.ActiveIcons:
         guid = icon.TargetGuid
         if guid.A == GUID_TAG:
             ours[guid.B] = icon
+        elif (guid.A, guid.B) in dlc_offers:
+            set_colour(icon, HIDDEN)
         else:
             tint(icon, State.tracked if (guid.A, guid.B) in game_ids else None)
     for marker in State.markers.values():
@@ -596,11 +636,15 @@ def update_minimap(now: float) -> None:
     player = pc.Pawn.K2_GetActorLocation()
     reach = viewer_reach(pc)
     sizes: list[tuple[UObject | None, float]] = []  # each mission marker, and how far away it is
-    game_ids = {(i.IconGuid.A, i.IconGuid.B) for i in tracked_icons()}
+    game_ids, dlc_offers = tracked_ids(), dlc_offer_ids()
     for icon in widget.TrackedIcons:
         if int(icon.TrackedType) == 0:
             continue
-        theirs = (icon.TargetGuid.A, icon.TargetGuid.B) in game_ids
+        guid = (icon.TargetGuid.A, icon.TargetGuid.B)
+        if guid in dlc_offers:
+            set_colour(icon.IconInstance, HIDDEN)
+            continue
+        theirs = guid in game_ids
         tint(icon.IconInstance, State.tracked if theirs else None)
         actor = deref(icon.TargetActor)
         moving = actor is not None and not icon.bStaticIconLocation
@@ -769,6 +813,7 @@ def update() -> None:
         look(pc)
 
     attempt("the big map", update_map, viewer)
+    attempt("hiding DLC missions", hide_dlc_offers, viewer, hide_dlc.value)
     attempt("markers in the world", update_world, now)
     attempt("the minimap", update_minimap, now)
     if menu_open and not viewer.bShowingZoneMap:
@@ -812,6 +857,11 @@ show_in_world = BoolOption(
     True,
     description="Also show the other missions' markers while you're playing, not only on the maps.",
 )
+hide_dlc = BoolOption(
+    "Hide DLC mission offers",
+    True,
+    description="Hide the markers for starting a DLC. You can still accept those missions.",
+)
 size_by_distance = BoolOption(
     "Size by distance",
     True,
@@ -828,6 +878,7 @@ def on_disable() -> None:
     pc = get_pc(possibly_loading=True)
     if pc is not None and pc.SpawnedZoneMap is not None:
         attempt("resetting the big map", colour_tracked_map_icons, pc.SpawnedZoneMap, None)
+        attempt("showing DLC missions", hide_dlc_offers, pc.SpawnedZoneMap, False)
     minimap = State.minimap()
     ours = our_minimap_icons(minimap) if minimap is not None else []
     parked = {icon.IconInstance._path_name() for icon in ours if icon.IconInstance}
