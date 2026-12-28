@@ -257,4 +257,38 @@ mm.hide_dlc_offers(viewer, False)
 assert dlc.IconActor().StaticMesh.bVisible and dlc.IconActor().at.X == 30.0, "comes back when turned off"
 mm.hide_dlc.value = False
 assert mm.dlc_offer_ids() == set()
+# The minimap and the big map have a camera each. An icon made while playing belongs to the minimap's,
+# so opening the map has to move it, even if the game's own function only adds it to the list.
+for game_moves_it in (True, False):
+    big, mini = NS(Name="big", ShowOnlyActors=[]), NS(Name="mini", ShowOnlyActors=[])
+    mesh = NS(OwningSceneCapture=mini, bVisible=True)
+    mesh.SetOwningSceneCapture = lambda c, m=mesh: setattr(m, "OwningSceneCapture", c)
+    numbers, added = {"Minimap Active": 1}, []
+    made = NS(StaticMesh=mesh, SpriteMaterial=NS(SetScalarParameterValue=numbers.__setitem__),
+              K2_GetActorLocation=lambda: NS(X=0.0, Y=0.0, Z=0.0))
+    mini.ShowOnlyActors.append(made)
+
+    def add(actor, moves=game_moves_it):
+        added.append(actor)
+        big.ShowOnlyActors.append(actor)
+        if moves:
+            actor.StaticMesh.OwningSceneCapture = big
+
+    view = NS(SceneCapture_MainView=big, SceneCapture_MiniMap=mini, bShowingZoneMap=False,
+              IsViewingCurrentLevel=lambda: True, AddActorToZoneMapView=add,
+              MapStaticMissionIcons=[], MapDynamicMissionIcons=[])
+    mm.State.markers = {"a": mm.Marker("Side", Weak(None), 0.0, map_icon=Weak(made))}
+    mm.update_map(view)
+    assert mesh.OwningSceneCapture is mini and not added, "left alone while playing"
+    view.bShowingZoneMap = True
+    for _ in range(3):
+        mm.update_map(view)
+    assert mesh.OwningSceneCapture is big and added == [made], "moved once, when the map opens"
+    assert numbers["Minimap Active"] == 0
+    # The game empties the list when the map closes, so the next time needs it again
+    big.ShowOnlyActors.clear()
+    mm.update_map(view)
+    assert big.ShowOnlyActors == [made]
+mm.State.markers = {}
+
 print("Mission Markers timing, sizes, colours and minimap: all checks passed")

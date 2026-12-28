@@ -485,6 +485,18 @@ def remove_map_icon(marker: Marker) -> None:
         icon.GbxDestroyActor(True)
 
 
+def put_on_big_map(viewer: UObject, icon: UObject) -> None:
+    """The minimap and the big map have a camera each, and an icon is only drawn by one of them. A
+    new icon gets whichever is on. The game makes its own again when the map opens; these stay."""
+    camera, mesh = viewer.SceneCapture_MainView, icon.StaticMesh
+    if mesh.OwningSceneCapture == camera and any(a == icon for a in camera.ShowOnlyActors):
+        return
+    viewer.AddActorToZoneMapView(icon)
+    if mesh.OwningSceneCapture != camera:
+        mesh.SetOwningSceneCapture(camera)
+    icon.SpriteMaterial.SetScalarParameterValue("Minimap Active", 0)
+
+
 def update_map(viewer: UObject) -> None:
     show = bool(not viewer.bShowingZoneMap or viewer.IsViewingCurrentLevel())
     for marker in State.markers.values():
@@ -492,6 +504,8 @@ def update_map(viewer: UObject) -> None:
         if icon is None:
             create_map_icon(marker, viewer)
             continue
+        if viewer.bShowingZoneMap:
+            put_on_big_map(viewer, icon)
         if bool(icon.StaticMesh.bVisible) != show:
             icon.StaticMesh.SetVisibility(show, False)
         position = map_position(marker)
