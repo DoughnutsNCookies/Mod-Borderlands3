@@ -25,18 +25,21 @@ r.BoundFunction = r.UObject = r.WrappedStruct = object
 b = types.ModuleType("mods_base")
 b.hook = lambda *_a: lambda f: f
 b.build_mod = lambda: None
+b.SpinnerOption = lambda _name, value, choices, *_a, **_kw: NS(value=value, choices=choices)
 sys.modules |= {"unrealsdk": u, "unrealsdk.hooks": h, "unrealsdk.unreal": r, "mods_base": b}
 ls = importlib.import_module("lucky_slots")
 FIELDS = [NS(Name="PrizeType_24_D76B"), NS(Name="PrizeItemPool_25_A315")]
-VAULT_LINE = [(60, 0, None), (18, 2, "Eridium3"), (5, 2, "Artifact"), (1, 2, "Gun_Legendary"),
-              (0.5, 2, "Shield_Legendary"), (0.5, 2, "GrenadeMod_Legendary")]
+VAULT_LINE = [(60, 0, None), (18, 2, "LootDef_SlotMachine_Eridium3"), (5, 2, "LootDef_SlotMachine_VaultLine_Artifact"),
+              (1, 2, "LootDef_SlotMachine_VaultLine_Gun_Legendary"), (0.5, 2, "LootDef_SlotMachine_VaultLine_Shield_Legendary"),
+              (0.5, 2, "LootDef_SlotMachine_VaultLine_GrenadeMod_Legendary")]
 
 
 class Machine:
     """Calls go through the hooks, as in the game."""
 
-    def __init__(self, table):
+    def __init__(self, table, name="Table_SlotMachinePrizes_VaultLine"):
         self.table, self.reels, self.Prize = table, [], None
+        self.SlotMachinePrizes, self.Class = NS(Name=name), NS(Name="BPIO_SlotMachine_C")
 
     def Play_GetResults(self):
         if ls.on_draw(self, None, None, None) is Block:
@@ -59,6 +62,32 @@ for _ in range(300):
 assert len(machine.reels) == 300, "the reels start exactly once per play"
 assert all("Legendary" in name for name in machine.reels)
 assert len(set(machine.reels)) == 3, "every kind of legendary still comes up"
+
+# Choosing a prize for this machine
+for choice, ending in (("Legendary gun", "VaultLine_Gun_Legendary"), ("Artifact", "Artifact"), ("Legendary shield", "Shield_Legendary")):
+    assert choice in ls.vault_line.choices
+    ls.vault_line.value = choice
+    machine.reels.clear()
+    for _ in range(30):
+        machine.Play_GetResults()
+    assert len(machine.reels) == 30 and all(name.endswith(ending) for name in machine.reels), choice
+ls.vault_line.value = ls.NORMAL_LUCK
+machine.reels.clear()
+for _ in range(400):
+    machine.Play_GetResults()
+assert 180 < machine.reels.count(None) < 320, "normal luck is the game's own"
+ls.vault_line.value = "Any legendary"
+
+# Every choice is a prize that machine really has, by the names in the real game
+REAL = {
+    "ClapTrap": "ClapTrap_ClassMod_Legendary ClapTrap_PlayerSkin ClapTrap_PlayerHead ClapTrap_RoomDecoration Eridium3 Cash3",
+    "LootBoxer": "LootBoxer_GunLegendary LootBoxer_GunETech LootBoxer_WeaponSkin LootBoxer_WeaponTinket Eridium3 Cash3",
+    "VaultLine": "VaultLine_Gun_Legendary VaultLine_Shield_Legendary VaultLine_GrenadeMod_Legendary VaultLine_Artifact Eridium3",
+    "HiJinx": "TinkHijinx_Shield_Legendary TinkHijinx_GrenadeMod_Legendary Cash3",
+}
+for table, names in REAL.items():
+    for choice, ending in ls.PRIZES[table].items():
+        assert any(f"LootDef_SlotMachine_{n}".endswith(ending) for n in names.split()), (table, choice)
 
 # A mission's own table without legendaries: never a grenade or nothing, and it doesn't hang
 ls.MOST_SECONDS = 0.02

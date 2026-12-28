@@ -1,0 +1,11 @@
+[project]
+name = "unlimited_money"
+version = "0.1.0"
+authors = [{ name = "Sean" }]
+description = "Tops your money back up whenever it runs low."
+
+[tool.sdkmod]
+name = "Unlimited Money"
+supported_games = ["BL3"]
+coop_support = "HostOnly"
+auto_enable = true
