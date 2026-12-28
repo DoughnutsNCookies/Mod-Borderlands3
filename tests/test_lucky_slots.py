@@ -16,12 +16,21 @@ class Block:
     pass
 
 
+class Weak:
+    def __init__(self, obj=None):
+        self.obj = obj
+
+    def __call__(self):
+        return self.obj
+
+
 u = types.ModuleType("unrealsdk")
-u.logging = NS(info=logs.append, error=errors.append)
+u.logging = NS(info=logs.append, error=errors.append, warning=logs.append)
 h = types.ModuleType("unrealsdk.hooks")
 h.Type, h.Block = NS(PRE=0, POST=1), Block
 r = types.ModuleType("unrealsdk.unreal")
 r.BoundFunction = r.UObject = r.WrappedStruct = object
+r.WeakPointer = Weak
 b = types.ModuleType("mods_base")
 b.hook = lambda *_a: lambda f: f
 b.build_mod = lambda: None
@@ -98,6 +107,74 @@ hopeless = Machine([(1, 0, None)])
 ls.MOST_DRAWS = 200
 hopeless.Play_GetResults()
 assert hopeless.reels == [None] and not errors
+
+# One exact item: it's the only thing in that machine's box, and nothing else in the game changes
+def entry(pool=None, item=None):
+    return NS(ItemPoolData=pool, InventoryBalanceData=item, Weight=NS(BaseValueConstant=1, BaseValueScale=1))
+
+
+def contents(pool):
+    """What the game could pick from this list."""
+    found = []
+    for e in pool.BalancedItems:
+        if e.Weight.BaseValueConstant * e.Weight.BaseValueScale > 0:
+            found += contents(e.ItemPoolData) if e.ItemPoolData else [e.InventoryBalanceData]
+    return found
+
+
+people = ("Gunner", "Beastmaster", "Operative", "Siren")
+shared = NS(Name="ItemPool_ClassMods_05_Legendary", BalancedItems=[entry(NS(BalancedItems=[entry(item=p)])) for p in people])
+box = NS(Name="LootDef_SlotMachine_ClapTrap_ClassMod_Legendary",
+         DefaultLoot=[NS(ItemAttachments=[NS(ItemPool=shared), NS(ItemPool=None)])])
+inside = lambda: contents(box.DefaultLoot[0].ItemAttachments[0].ItemPool)
+u.construct_object = lambda _cls, _outer, name, template_obj: NS(
+    Name=name, BalancedItems=[entry(e.ItemPoolData, e.InventoryBalanceData) for e in template_obj.BalancedItems])
+installed = [True]
+
+
+def find_object(_cls, path):
+    if not installed[0]:
+        raise ValueError(path)
+    return path.rsplit(".", 1)[1]
+
+
+u.find_object = find_object
+claptrap = Machine([(60, 0, None), (20, 2, "Cash3"), (1, 2, box.Name)], "Table_SlotMachinePrizes_ClapTrap")
+
+
+def spin(choice):
+    ls.claptrap.value = choice
+    claptrap.reels.clear()
+    claptrap.Play_GetResults()
+    assert len(claptrap.reels) == 1 and not errors, errors
+
+
+real_name = claptrap.OnRep_Prize
+
+
+def with_box():  # the fake machine only knows names, so hand over the real box
+    if claptrap.Prize.PrizeItemPool_25_A315 and claptrap.Prize.PrizeItemPool_25_A315.Name == box.Name:
+        claptrap.Prize.PrizeItemPool_25_A315 = box
+    real_name()
+
+
+claptrap.OnRep_Prize = with_box
+ls.MOST_SECONDS, ls.MOST_DRAWS = 0.3, 5000
+for _ in range(3):  # spinning again doesn't stack copies
+    spin(ls.SEEIN_DEAD)
+    assert claptrap.reels == [box.Name] and inside() == ["InvBalD_CM_Operative_DLC1"]
+assert contents(shared) == list(people), "the list other loot uses is untouched"
+spin("Legendary class mod")
+assert box.DefaultLoot[0].ItemAttachments[0].ItemPool is shared
+spin(ls.SEEIN_DEAD)
+spin(ls.NORMAL_LUCK)
+assert box.DefaultLoot[0].ItemAttachments[0].ItemPool is shared, "also when it's back to luck"
+spin(ls.SEEIN_DEAD)
+ls.on_disable()
+assert box.DefaultLoot[0].ItemAttachments[0].ItemPool is shared, "and when the mod is turned off"
+installed[0] = False  # no DLC
+spin(ls.SEEIN_DEAD)
+assert inside() == list(people) and claptrap.reels == [box.Name], "still a legendary class mod"
 
 # If something breaks, the machine still works normally
 real, ls.read_prize = ls.read_prize, lambda _m: {}
