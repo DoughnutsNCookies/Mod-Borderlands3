@@ -3,9 +3,9 @@
 The game only shows markers for the mission you're tracking. This shows the others too, on the big
 map, the minimap and in the world, with a colour for each mission.
 
-Every objective already has a marker object in the map, switched off, with a condition naming its
-mission and objective. The game's missions are only read, never changed: the extra markers are
-separate icons.
+Every objective already has a marker object in the map, switched off, with a condition for when it
+applies. The game itself says whether that's true now, so any kind of mission works. Its missions are
+only read, never changed: the extra markers are separate icons.
 """
 
 from __future__ import annotations
@@ -22,7 +22,7 @@ from unrealsdk.hooks import Type
 from unrealsdk.unreal import BoundFunction, UObject, WeakPointer, WrappedStruct
 
 from . import logic
-from .logic import Condition, Mission
+from .logic import Mission
 
 # The first is for the main mission. The game shows them paler than this. Icons are
 # icons/<colour>_<shape>.png, and the same with _tracked: make_icons.py draws them.
@@ -45,6 +45,8 @@ LOOK_AFTER_CHANGE = (0.3, 3.0)
 # A new mission's part of the map loads a few seconds after you accept it, and its characters after
 # that. While a mission has no marker, keep trying.
 LOOK_IF_MISSING = (6.0, 10.0, 16.0, 28.0, 45.0)
+# Asking the game about the markers already found is quick, so do that often.
+RECHECK_SECONDS = 1.0
 
 GUID_TAG = 0x534D4B  # marks world icons as ours
 SAME_PLACE = 600.0  # markers closer than this would cover each other
@@ -72,7 +74,7 @@ class Source:
 
     component: WeakPointer
     path: str
-    condition: Condition
+    missions: frozenset[str]  # every mission its condition mentions
     radius: float
 
 
@@ -95,6 +97,9 @@ class Marker:
 class State:
     world: str = ""
     next_update: float = 0.0
+    next_check: float = 0.0
+    difference: tuple[Any, ...] = ()
+    same_for: int = 0
     look_at: list[float] = []
     look_if_missing_at: list[float] = []
     parts_loaded: int = 0
@@ -104,7 +109,6 @@ class State:
     links: list[tuple[str, str, str]] = []
     exits: dict[str, WeakPointer] = {}
     missions: dict[str, Mission] = {}  # active ones
-    finished: dict[str, Mission] = {}
     looks: dict[str, int] = {}
     tracked: str | None = None
     markers: dict[str, Marker] = {}
@@ -146,35 +150,49 @@ def distance(a: Any, b: Any) -> float:
 # ---------------------------------------------------------------- reading the game's missions
 
 
-def read_condition(obj: UObject | None) -> Condition:
-    if obj is None:
-        return Condition("unknown")
-    kind = obj.Class.Name
-    invert = bool(obj.bInvertCondition)
-    if kind in ("MissionCondition_List", "GbxCondition_List"):
-        children = tuple(read_condition(c) for c in obj.Conditions)
-        return Condition("any" if int(obj.Operator) else "all", invert=invert, children=children)
-    if kind == "MissionEnableConditionMission":
-        if obj.MissionClass is None:
-            return Condition("unknown")
-        return Condition("mission", obj.MissionClass.Name, status=int(obj.MissionStatus), invert=invert)
-    if kind == "MissionEnableConditionObjectiveSet":
-        ref = obj.ObjectiveSetRef
-        if ref.Mission is None:
-            return Condition("unknown")
-        return Condition(
-            "set", ref.Mission.Name, str(ref.ObjectiveSetName), int(obj.ObjectiveSetStatus), invert
-        )
-    if kind in (
-        "MissionEnableConditionObjective",
-        "MissionEnableConditionBreadcrumbLinkedObjective",
-    ):
-        ref = obj.ObjectiveRef
-        if ref.Mission is None:
-            return Condition("unknown")
-        status = int(getattr(obj, "ObjectiveStatus", logic.ACTIVE))
-        return Condition("objective", ref.Mission.Name, str(ref.ObjectiveName), status, invert)
-    return Condition("unknown")
+def applies(condition: UObject, context: UObject) -> bool:
+    """Whether a condition is true now, according to the game."""
+    game = unrealsdk.find_class("GbxCondition").ClassDefaultObject
+    return bool(game.K2_EvaluateCondition(condition, context))
+
+
+def parts_of(condition: UObject | None) -> list[UObject]:
+    """The tests in a condition, which can be a list of lists."""
+    if condition is None:
+        return []
+    if hasattr(condition, "Conditions"):
+        return [part for inner in condition.Conditions for part in parts_of(inner)]
+    return [condition]
+
+
+def mission_in(part: UObject) -> str | None:
+    """The mission a test is about. Kinds of test we don't know don't matter: the game does."""
+    for name in ("ObjectiveRef", "ObjectiveSetRef"):
+        reference = getattr(part, name, None)
+        if reference is not None and reference.Mission is not None:
+            return reference.Mission.Name
+    mission = getattr(part, "MissionClass", None)
+    return mission.Name if mission is not None else None
+
+
+def missions_in(condition: UObject | None) -> frozenset[str]:
+    return frozenset(name for name in map(mission_in, parts_of(condition)) if name)
+
+
+def whose(condition: UObject, context: UObject, missions: dict[str, Mission]) -> str | None:
+    """Which of these missions a marker is for, if it should show now. A character can matter to many
+    missions, so find the one whose own part is true."""
+    if not applies(condition, context):
+        return None
+    found = None
+    for part in parts_of(condition):
+        mission = mission_in(part)
+        if mission not in missions or part.bInvertCondition or not applies(part, context):
+            continue
+        if hasattr(part, "ObjectiveRef"):
+            return mission
+        found = found or mission  # less exact, such as "this mission has started"
+    return found
 
 
 def playthrough(pc: UObject) -> WrappedStruct | None:
@@ -185,43 +203,20 @@ def playthrough(pc: UObject) -> WrappedStruct | None:
     return component.MissionPlaythroughs[min(index, len(component.MissionPlaythroughs) - 1)]
 
 
-def station_map(station: UObject | None) -> str | None:
+def station_map(station: UObject | None, context: UObject) -> str | None:
     """The map a mission points to. That can be a place, or a character who moves around."""
     if station is None:
         return None
     if station.Class.Name != "MissionLocationData":
         return str(getattr(station, "StationMapName", "")) or None
-    places = [
-        (read_condition(place.StationCondition), str(place.TravelStation.StationMapName))
-        for place in station.MissionLocations
-        if place.TravelStation is not None
-    ]
-    default = station.DefaultStation and str(station.DefaultStation.StationMapName)
-    return logic.whereabouts(default, places, State.finished | State.missions)
-
-
-def read_mission(entry: WrappedStruct) -> Mission:
-    mission = entry.MissionClass.ClassDefaultObject
-    active_set = entry.ActiveObjectiveSet
-    progress = list(entry.ObjectivesProgress)
-    finished = {
-        o.Name
-        for i, o in enumerate(mission.Objectives)
-        if o is not None and i < len(progress) and progress[i] >= max(o.ObjectiveCount, 1)
-    }
-    found = Mission(entry.MissionClass.Name, main=bool(mission.bPlotCritical), finished=finished)
-    if int(entry.Status) != logic.MISSION_ACTIVE:
-        found.active = False
-        return found
-    found.chains = [
-        [o.Name for o in chain.ObjectiveChain if o is not None] for chain in mission.ObjectiveChains
-    ]
-    if active_set is not None:
-        found.objective_set = active_set.Name
-        found.objectives = {
-            o.Name: o.Name in finished for o in active_set.Objectives if o is not None
-        }
-    return found
+    current = station.DefaultStation
+    for place in station.MissionLocations:
+        # They move during the story: the last place that applies is now.
+        if place.TravelStation is not None and (
+            place.StationCondition is None or applies(place.StationCondition, context)
+        ):
+            current = place.TravelStation
+    return str(current.StationMapName) if current is not None else None
 
 
 def signature(pc: UObject) -> Any:
@@ -242,27 +237,20 @@ def signature(pc: UObject) -> Any:
 
 def read_missions(pc: UObject) -> None:
     data = playthrough(pc)
+    State.missions, State.tracked = {}, None
     if data is None:
-        State.missions, State.finished, State.tracked = {}, {}, None
         return
     State.tracked = data.TrackedMission.Name if data.TrackedMission else None
-    State.missions = {
-        m.MissionClass.Name: read_mission(m)
-        for m in data.MissionList
-        if m.MissionClass is not None and int(m.Status) == logic.MISSION_ACTIVE
-    }
-    done = {
-        m.MissionClass.Name: m
-        for m in data.MissionList
-        if m.MissionClass is not None and int(m.Status) == logic.MISSION_COMPLETE
-    }
-    State.finished = {n: State.finished.get(n) or read_mission(m) for n, m in done.items()}
     for entry in data.MissionList:
-        mission = entry.MissionClass and State.missions.get(entry.MissionClass.Name)
+        if entry.MissionClass is None or int(entry.Status) != logic.MISSION_ACTIVE:
+            continue
+        details = entry.MissionClass.ClassDefaultObject
+        mission = Mission(entry.MissionClass.Name, main=bool(details.bPlotCritical))
+        State.missions[mission.name] = mission
         active_set = entry.ActiveObjectiveSet
-        if mission and active_set is not None and active_set.bOutOfMapWaypoints:
-            station = active_set.StationOverride or entry.MissionClass.ClassDefaultObject.TravelStation
-            mission.target_map = station_map(station)
+        if active_set is not None and active_set.bOutOfMapWaypoints:
+            station = active_set.StationOverride or details.TravelStation
+            mission.target_map = station_map(station, pc)
 
     active = [(m.name, m.main) for m in State.missions.values()]
     looks = logic.pick_looks(active, saved_looks.value, LOOKS)
@@ -283,11 +271,10 @@ def find_markers() -> None:
         path = component._path_name()
         if "PersistentLevel" not in path:
             continue
-        State.sources.append(
-            Source(
-                WeakPointer(component), path, read_condition(condition), float(component.WaypointRadius)
-            )
-        )
+        missions = missions_in(condition)
+        if missions:
+            radius = float(component.WaypointRadius)
+            State.sources.append(Source(WeakPointer(component), path, missions, radius))
 
 
 def find_exits() -> None:
@@ -314,15 +301,18 @@ def find_exits() -> None:
 def wanted_markers() -> dict[str, Marker]:
     """The markers the game isn't showing itself."""
     others = {name: m for name, m in State.missions.items() if name != State.tracked}
-    known = State.finished | State.missions
     wanted: dict[str, Marker] = {}
     places: list[tuple[str, Any]] = []
     # Characters come before their spawners, which share the same marker.
     for source in sorted(State.sources, key=lambda s: "Spawner" in s.path):
-        shown, mission = logic.check(source.condition, known)
-        component = source.component()
-        if not shown or mission not in others or component is None:
+        component = source.component() if source.missions & others.keys() else None
+        if component is None or component.IconEnabledCondition is None:
             continue
+        mission = whose(component.IconEnabledCondition, component, others)
+        if mission is None:
+            continue
+        if "Spawner" in source.path and any(m == mission for m, _ in places):
+            continue  # where enemies come from, when there's already a marker for the fight
         location = component.K2_GetComponentLocation()
         if any(m == mission and distance(p, location) < SAME_PLACE for m, p in places):
             continue
@@ -346,6 +336,31 @@ def wanted_markers() -> dict[str, Marker]:
         marker.in_world = marker.slot == 0
         taken.append(location)
     return wanted
+
+
+def compare_with_game() -> None:
+    """The game shows the tracked mission's markers itself, so they should be the ones this mod would
+    pick. Notes any difference in the log, once, if it lasts."""
+    tracked = {name: m for name, m in State.missions.items() if name == State.tracked}
+    game = set()
+    for icon in tracked_icons():
+        component = deref(icon.IconLocationComponent)
+        if component is not None and icon.MissionClass.Name in tracked:
+            game.add(component._path_name())
+    found = {source.path for source in State.sources}
+    ours = set()
+    for source in State.sources:
+        component = source.component() if source.missions & tracked.keys() else None
+        if component is not None and component.IconEnabledCondition is not None:
+            if whose(component.IconEnabledCondition, component, tracked):
+                ours.add(source.path)
+    # Markers for other maps are at exits, which have no condition to compare.
+    different = (State.tracked, frozenset(ours - game), frozenset((game & found) - ours))
+    State.same_for = State.same_for + 1 if different == State.difference else 0
+    State.difference = different
+    if State.same_for == 5 and (different[1] or different[2]):
+        names = [sorted(path.split("PersistentLevel.")[-1] for path in part) for part in different[1:]]
+        log(f"differs from the game for {State.tracked}: only here {names[0]}, only there {names[1]}")
 
 
 def tracked_icons() -> list[WrappedStruct]:
@@ -928,8 +943,15 @@ def update() -> None:
         State.look_at.insert(0, now)
     State.menu_open = menu_open
 
+    if not State.look_at and any(m.component() is None for m in State.markers.values()):
+        look_soon(now)  # a character left, for example
+
     if time_to_look(now):
         look(pc)
+    elif now >= State.next_check:
+        State.next_check = now + RECHECK_SECONDS
+        show(wanted_markers())
+        attempt("comparing with the game", compare_with_game)
 
     attempt("the big map", update_map, viewer)
     attempt("hiding DLC missions", hide_dlc_offers, viewer, hide_dlc.value)

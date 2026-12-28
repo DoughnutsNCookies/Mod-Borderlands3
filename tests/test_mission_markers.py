@@ -9,54 +9,6 @@ spec = importlib.util.spec_from_file_location("logic", path)
 logic = importlib.util.module_from_spec(spec)
 sys.modules["logic"] = logic
 spec.loader.exec_module(logic)
-C, M = logic.Condition, logic.Mission
-
-# Bad Reception, with the laundry already searched
-bad = M("Bad", objective_set="Search", finished={"Laundry"},
-        objectives={"Satellite": False, "Laundry": True, "Tinfoil": False})
-cult = M("Cult", main=True, objective_set="Go", objectives={"GoTo": False, "GetMap": False},
-         chains=[["GoTo", "GetMap"]], target_map="/Game/Sacrifice_P")
-missions = {"Bad": bad, "Cult": cult}
-obj = lambda name, mission="Bad", **kw: C("objective", mission, name, **kw)
-check = lambda c: logic.check(c, missions)
-
-assert check(obj("Satellite")) == (True, "Bad")
-assert check(obj("Laundry")) == (False, None), "finished objectives don't show"
-assert check(obj("KillSal")) == (False, None), "later objectives don't show"
-assert check(obj("Laundry", status=logic.COMPLETE)) == (True, None)
-assert check(obj("X", "NotAccepted")) == (False, None)
-assert check(C("unknown")) == (False, None)
-
-# A chain is done in order
-assert check(obj("GoTo", "Cult")) == (True, "Cult")
-assert check(obj("GetMap", "Cult")) == (False, None)
-cult.finished.add("GoTo")
-assert check(obj("GetMap", "Cult")) == (True, "Cult")
-
-# Later steps aren't listed in the set: finishing one starts the next
-steps = M("Steps", objective_set="S", objectives={"Search": False}, chains=[["Search", "Break", "Get"]])
-now = lambda: [n for n in ("Search", "Break", "Get") if steps.status(n) == logic.ACTIVE]
-assert now() == ["Search"]
-steps.finished.add("Search"); steps.objectives["Search"] = True
-assert now() == ["Break"]
-steps.finished.add("Break")
-assert now() == ["Get"]
-steps.finished.add("Get")
-assert now() == []
-steps.objectives = {"Other": False}; steps.finished = set()
-assert now() == [], "a chain from another set doesn't count"
-
-# Characters who matter to several missions
-either = C("any", children=(obj("Old", "Done"), obj("KillSal"), obj("Tinfoil")))
-assert check(either) == (True, "Bad")
-both = C("all", children=(obj("Tinfoil"), obj("GetMap", "Cult", status=logic.COMPLETE, invert=True)))
-assert check(both) == (True, "Bad")
-assert check(C("all", children=(obj("Tinfoil"), obj("KillSal")))) == (False, None)
-assert check(C("all")) == (False, None)
-assert check(C("set", "Bad", "Search")) == (True, "Bad")
-assert check(C("set", "Bad", "Later")) == (False, None)
-assert check(obj("KillSal", invert=True)) == (True, None), "true, but nobody's objective"
-
 # The way to another map, including through a map in between
 links = [("ToSac", "/Game/Prologue_P", "/Game/Sacrifice_P"), ("ToRec", "/Game/Prologue_P", "/Game/Rec_P"),
          ("Back", "/Game/Sacrifice_P", "/Game/Prologue_P"), ("ToFar", "/Game/Sacrifice_P", "/Game/Far_P")]
@@ -64,25 +16,6 @@ assert logic.first_exit(links, "/game/prologue_p", "/Game/Sacrifice_P") == "ToSa
 assert logic.first_exit(links, "/game/prologue_p", "/Game/Far_P") == "ToSac"
 assert logic.first_exit(links, "/game/prologue_p", "/Game/Nowhere_P") is None
 assert logic.first_exit(links, "/game/prologue_p", "/Game/Prologue_P") is None
-
-# Characters move during the story: the last place that applies is where they are now
-done = lambda m, o: C("objective", m, o, status=logic.COMPLETE)
-claptrap = [(done("Ep02", "Movie"), "Prologue"), (done("Ep05", "Takeoff"), "Sanctuary")]
-finished = lambda name, *objectives: {name: M(name, active=False, finished=set(objectives))}
-assert logic.whereabouts("Recruitment", claptrap, {}) == "Recruitment"
-assert logic.whereabouts("Recruitment", claptrap, finished("Ep02", "Movie")) == "Prologue"
-both_done = finished("Ep02", "Movie") | finished("Ep05", "Takeoff")
-assert logic.whereabouts("Recruitment", claptrap, both_done) == "Sanctuary"
-after = C("mission", "Ep02", status=logic.MISSION_COMPLETE)
-assert logic.whereabouts("A", [(after, "B")], both_done) == "B"
-assert logic.whereabouts("A", [(after, "B")], {"Ep02": M("Ep02")}) == "A"
-
-# Finished missions count in conditions, but never get markers of their own
-old = {"Old": M("Old", active=False, objective_set="Last", objectives={"Left": False}, finished={"Won"})}
-assert logic.check(C("objective", "Old", "Left"), old) == (False, None)
-assert logic.check(C("objective", "Old", "Won", status=logic.COMPLETE), old) == (True, None)
-assert logic.check(C("objective", "Old", "Won", status=logic.COMPLETE, invert=True), old) == (False, None)
-assert logic.check(C("set", "Old", "Last"), old) == (False, None)
 
 # Looks: the main mission is always 0, side missions differ and keep theirs
 LOOKS = 17

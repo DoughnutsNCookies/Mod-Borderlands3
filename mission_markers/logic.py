@@ -5,95 +5,18 @@ from __future__ import annotations
 import math
 from collections import deque
 from collections.abc import Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
-# The game's EMissionObjectiveStatus
-NOT_STARTED, ACTIVE, DORMANT, COMPLETE = range(4)
-MISSION_ACTIVE = 1
-MISSION_COMPLETE = 2
+MISSION_ACTIVE = 1  # the game's EMissionStatus
 
 
 @dataclass
 class Mission:
-    """An active or finished mission. Objectives are keyed by name."""
+    """An active mission."""
 
     name: str
     main: bool = False
-    objective_set: str = ""
-    # In the active set: name -> finished
-    objectives: dict[str, bool] = field(default_factory=dict)
-    finished: set[str] = field(default_factory=set)
-    # Objectives in a chain are done one at a time, in this order.
-    chains: list[list[str]] = field(default_factory=list)
     target_map: str | None = None
-    active: bool = True
-
-    def status(self, objective: str) -> int:
-        if objective in self.finished:
-            return COMPLETE
-        if not self.active:
-            return NOT_STARTED
-        for chain in self.chains:
-            # The set lists only the first step of a chain. Finishing a step starts the next.
-            if objective in chain and any(o in self.objectives for o in chain):
-                current = next(o for o in chain if o not in self.finished)
-                return ACTIVE if objective == current else DORMANT
-        return ACTIVE if objective in self.objectives else NOT_STARTED
-
-
-@dataclass(frozen=True)
-class Condition:
-    """When a marker shows: a test of one objective or set, or a list of conditions."""
-
-    kind: str  # "objective", "set", "mission", "all", "any", or "unknown"
-    mission: str = ""
-    name: str = ""
-    status: int = ACTIVE
-    invert: bool = False
-    children: tuple[Condition, ...] = ()
-
-
-def check(condition: Condition, missions: dict[str, Mission]) -> tuple[bool, str | None]:
-    """Returns whether the marker should show, and which active mission it's for."""
-    owner: str | None = None
-    if condition.kind in ("all", "any"):
-        results = [check(child, missions) for child in condition.children]
-        test = all if condition.kind == "all" else any
-        met = bool(results) and test(met for met, _ in results)
-        owner = next((name for ok, name in results if ok and name), None)
-    elif condition.kind == "unknown":
-        return False, None
-    else:
-        mission = missions.get(condition.mission)
-        if mission is None:
-            met = False
-        elif condition.kind == "mission":
-            met = condition.status == (MISSION_ACTIVE if mission.active else MISSION_COMPLETE)
-        elif condition.kind == "set":
-            met = mission.active and (mission.objective_set == condition.name) == (condition.status == ACTIVE)
-        else:
-            met = mission.status(condition.name) == condition.status
-        if met and mission.active and not condition.invert and condition.status == ACTIVE:
-            owner = condition.mission
-    if condition.invert:
-        return not met, None
-    return met, owner if met else None
-
-
-def missions_in(condition: Condition) -> set[str]:
-    found = {condition.mission} if condition.mission else set()
-    return found.union(*(missions_in(c) for c in condition.children))
-
-
-def whereabouts(
-    default: str | None, places: Iterable[tuple[Condition, str]], missions: dict[str, Mission]
-) -> str | None:
-    """The map a character is in. They move during the story: the last place that applies is now."""
-    current = default
-    for condition, place in places:
-        if check(condition, missions)[0]:
-            current = place
-    return current
 
 
 def first_exit(links: Iterable[tuple[str, str, str]], start: str, goal: str) -> str | None:

@@ -57,10 +57,13 @@ mm.attempt = lambda *_a: None
 def look(_pc):
     looks.append(round(clock[0] - since[0], 1))
     mm.State.missions = dict.fromkeys(quests)
-    mm.State.markers = {q: NS(mission=q) for q in quests & loaded}
+    mm.State.markers = {q: NS(mission=q, component=lambda q=q: 1 if q in loaded else None) for q in quests & loaded}
 
 
 mm.look = look
+checks = []
+real_wanted, real_show = mm.wanted_markers, mm.show
+mm.wanted_markers, mm.show = lambda: checks.append(clock[0]), lambda _wanted: None
 since = [100.0]
 
 
@@ -98,6 +101,16 @@ assert "Talk" in mm.State.markers
 quests.add("Nowhere")
 tries = play(60)
 assert 5 <= len(tries) <= 7 and play(300) == [], tries
+
+# In between, it only asks the game about the markers it has already found, about once a second
+checks.clear()
+assert play(60) == [] and 45 <= len(checks) <= 61, len(checks)
+
+# A character leaves: it looks again, once, and doesn't put that off for ever
+loaded.discard("Talk")
+assert len(play(10)) >= 1 and "Talk" not in mm.State.markers
+loaded.add("Talk")
+play(60)
 
 # Opening the menu always looks straight away
 viewer.bEchoMenuOpen = True
