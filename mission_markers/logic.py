@@ -166,3 +166,21 @@ BIGGEST, SMALLEST = 115, 55  # percent of the game's own size
 def marker_size(distance: float, closest: float) -> int:
     """The closest marker is the biggest. One twice as far away is halfway to the smallest."""
     return round(SMALLEST + (BIGGEST - SMALLEST) * max(closest, 1.0) / max(distance, closest, 1.0))
+
+
+# How icons look, from the outside in: (radius, part). The tracked mission's is bigger, with a white
+# edge. A radius of 1 is the whole picture.
+RINGS = ((0.42, "dark"), (0.36, "fill"), (0.17, "dark"))
+TRACKED_RINGS = ((0.49, "white"), (0.41, "dark"), (0.37, "fill"), (0.18, "dark"), (0.10, "white"))
+
+
+def outline(shape: str, radius: float, curve: int = 90) -> list[tuple[float, float]]:
+    """Corners of a shape around (0, 0) that fills about the same space as a diamond of this size."""
+    corners, turn, size, down = {
+        "diamond": (4, 0, 1.0, 0.0),
+        "circle": (curve, 0, 0.88, 0.0),
+        "square": (4, 45, 1.1, 0.0),
+        "triangle": (3, 0, 1.12, 0.07),
+    }[shape]
+    angles = (math.radians(turn + 360 * k / corners) for k in range(corners))
+    return [(radius * size * math.sin(a), down - radius * size * math.cos(a)) for a in angles]

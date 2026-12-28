@@ -52,8 +52,12 @@ MAP_SPREAD = 2600.0  # how far apart to put them on the big map
 MAP_ACROSS = 4  # how many go side by side before starting a new row
 MAP_ICON_HEIGHT = 200.0
 MAP_ICON_SCALE = 1.8
+MINIMAP_DISTANCE = 5000.0  # how far the minimap's camera is normally
 SPREAD_OUT_BEYOND = 9000.0  # further than this, markers in one direction share the minimap's edge
 FAR_AWAY = 9_000_000.0
+EDGE_ICON_SIZE = 65  # the space the HUD gives an icon on the minimap's edge
+SHADES = {"dark": (12, 16, 22), "white": (255, 255, 255)}  # as in make_icons.py
+AS_INT, AS_NUMBER = 3, 4  # the HUD's kinds of value
 NORMAL, HIDDEN = -1, -2  # instead of a colour's number
 
 MISSION_POI = "/Game/GameData/ZoneMap/POI_Types/POI_MissionObjective.POI_MissionObjective"
@@ -108,6 +112,7 @@ class State:
     minimap: WeakPointer = WeakPointer()
     tinted: dict[str, tuple[WeakPointer, int]] = {}
     sized: dict[str, tuple[WeakPointer, int]] = {}
+    drawn: dict[str, tuple[WeakPointer, Any]] = {}
     menu_open: bool = False
     add_icons_at: float = 0.0
     next_number: int = 1
@@ -432,6 +437,57 @@ def set_size(obj: UObject | None, percent: int) -> None:
         State.sized = {k: v for k, v in State.sized.items() if v[0]() is not None}
 
 
+# ---------------------------------------------------------------- drawing: the minimap's edge
+
+
+def invoke(obj: UObject, name: str, *values: float) -> WrappedStruct:
+    """Calls one of the HUD's own functions."""
+    arguments = [
+        make_struct("ASValue", ASType=AS_INT, ASInt=v)
+        if isinstance(v, int)
+        else make_struct("ASValue", ASType=AS_NUMBER, AsNumber=v)
+        for v in values
+    ]
+    result = obj.Invoke(name, arguments)
+    return result[0] if isinstance(result, tuple) else result
+
+
+def draw_edge_icon(instance: UObject | None, mission: str | None, tracked: bool = False) -> None:
+    """The HUD's own icon is one flat colour. This draws ours over it, the same as on the map. If the
+    mission is None, it puts the HUD's back."""
+    if instance is None:
+        return
+    path = instance._path_name()
+    look = (*appearance(mission), tracked) if mission is not None else None
+    known, last = State.drawn.get(path, (WeakPointer(), None))
+    if known() != instance:
+        last = None
+    if look == last:
+        return
+    for number in range(instance.GetMemberValue("numChildren").ASInt):
+        child = invoke(instance, "getChildAt", number).AsObject
+        if child is not None and child.GetMemberValue("name").AsString != "iconBounds":
+            child.SetVisible(look is None)
+    # Get this last: it stops working once you ask the HUD for another object.
+    surface = instance.GetMemberValue("graphics").AsObject
+    invoke(surface, "clear")
+    if look is None:
+        State.drawn.pop(path, None)
+        return
+    name, shape, _ = look
+    for radius, part in logic.TRACKED_RINGS if tracked else logic.RINGS:
+        red, green, blue = SHADES.get(part) or dict(COLOURS)[name]
+        corners = logic.outline(shape, radius * EDGE_ICON_SIZE, curve=24)
+        invoke(surface, "beginFill", red << 16 | green << 8 | blue)
+        invoke(surface, "moveTo", *corners[-1])
+        for corner in corners:
+            invoke(surface, "lineTo", *corner)
+        invoke(surface, "endFill")
+    State.drawn[path] = (WeakPointer(instance), look)
+    if len(State.drawn) > 300:
+        State.drawn = {k: v for k, v in State.drawn.items() if v[0]() is not None}
+
+
 # ---------------------------------------------------------------- drawing: big map and minimap
 
 
@@ -485,27 +541,56 @@ def remove_map_icon(marker: Marker) -> None:
         icon.GbxDestroyActor(True)
 
 
-def put_on_big_map(viewer: UObject, icon: UObject) -> None:
-    """The minimap and the big map have a camera each, and an icon is only drawn by one of them. A
-    new icon gets whichever is on. The game makes its own again when the map opens; these stay."""
-    camera, mesh = viewer.SceneCapture_MainView, icon.StaticMesh
-    if mesh.OwningSceneCapture == camera and any(a == icon for a in camera.ShowOnlyActors):
+def show_on_current_map(viewer: UObject, icons: list[UObject]) -> None:
+    """The minimap and the big map have a camera each, and an icon is only drawn by one of them. The
+    game makes its own icons again when you switch; these stay, so move them. The minimap draws a
+    marker on its edge itself, but one inside its area comes from its camera."""
+    big = bool(viewer.bShowingZoneMap)
+    camera = viewer.SceneCapture_MainView if big else viewer.SceneCapture_MiniMap
+    if camera is None or not (big or viewer.bShowingMiniMap):
         return
-    viewer.AddActorToZoneMapView(icon)
-    if mesh.OwningSceneCapture != camera:
-        mesh.SetOwningSceneCapture(camera)
-    icon.SpriteMaterial.SetScalarParameterValue("Minimap Active", 0)
+    drawn = {actor._get_address() for actor in camera.ShowOnlyActors if actor is not None}
+    for icon in icons:
+        mesh = icon.StaticMesh
+        if mesh.OwningSceneCapture == camera and icon._get_address() in drawn:
+            continue
+        viewer.AddActorToZoneMapView(icon)
+        if mesh.OwningSceneCapture != camera:
+            mesh.SetOwningSceneCapture(camera)
+        icon.SpriteMaterial.SetScalarParameterValue("Minimap Active", 0 if big else 1)
+
+
+def keep_size(viewer: UObject, icons: list[UObject]) -> None:
+    """Icons inside the minimap shrink when it zooms out, which Driving Zoom does. Mission markers
+    would be too small to see."""
+    arm = viewer.MinimapSpringArm
+    zoomed = max(arm.TargetArmLength / MINIMAP_DISTANCE, 1.0) if arm and viewer.bShowingMiniMap else 1.0
+    for icon in icons:
+        material, scale = icon.SpriteMaterial, MAP_ICON_SCALE * zoomed
+        if material and abs(material.K2_GetScalarParameterValue("Icon Size Scale") - scale) > 0.01:
+            material.SetScalarParameterValue("Icon Size Scale", scale)
+
+
+def tracked_map_icons(viewer: UObject) -> list[UObject]:
+    ids = tracked_ids()
+    found = [
+        deref(info.IconActor)
+        for icons in (viewer.MapStaticMissionIcons, viewer.MapDynamicMissionIcons)
+        for info in icons
+        if (info.IconGuid.A, info.IconGuid.B) in ids
+    ]
+    return [icon for icon in found if icon is not None]
 
 
 def update_map(viewer: UObject) -> None:
     show = bool(not viewer.bShowingZoneMap or viewer.IsViewingCurrentLevel())
+    icons = []
     for marker in State.markers.values():
         icon = marker.map_icon()
         if icon is None:
             create_map_icon(marker, viewer)
             continue
-        if viewer.bShowingZoneMap:
-            put_on_big_map(viewer, icon)
+        icons.append(icon)
         if bool(icon.StaticMesh.bVisible) != show:
             icon.StaticMesh.SetVisibility(show, False)
         position = map_position(marker)
@@ -514,6 +599,8 @@ def update_map(viewer: UObject) -> None:
             icon.SpriteMaterial.SetVectorParameterValue(
                 "POI_WPO_Offset", colour(position.X, position.Y, position.Z, 1)
             )
+    show_on_current_map(viewer, icons)
+    keep_size(viewer, icons + tracked_map_icons(viewer))
     colour_tracked_map_icons(viewer, State.tracked)
 
 
@@ -659,13 +746,18 @@ def update_minimap(now: float) -> None:
             set_colour(icon.IconInstance, HIDDEN)
             continue
         theirs = guid in game_ids
-        tint(icon.IconInstance, State.tracked if theirs else None)
         actor = deref(icon.TargetActor)
         moving = actor is not None and not icon.bStaticIconLocation
         away = distance(actor.K2_GetActorLocation() if moving else icon.IconLocation, player)
+        area = theirs and icon.bIsAreaWaypoint and away - icon.WaypointRadius < reach
+        tint(icon.IconInstance, State.tracked if area else None)
+        attempt(
+            "drawing the tracked mission on the minimap",
+            draw_edge_icon, icon.IconInstance, State.tracked if theirs and not area else None, True,
+        )
         if not theirs:
             set_size(icon.IconInstance, 100)
-        elif icon.bIsAreaWaypoint and away - icon.WaypointRadius < reach:
+        elif area:
             # It's drawn as a circle now, showing the real size of the area.
             set_size(icon.IconInstance, 100)
             sizes.append((None, away))
@@ -692,7 +784,8 @@ def update_minimap(now: float) -> None:
         if deref(icon.TargetActor) is not None:
             # An icon needs a target to be created, but then follows it instead of IconLocation.
             icon.TargetActor = None
-        tint(icon.IconInstance, marker.mission)
+        set_colour(icon.IconInstance, NORMAL)
+        draw_edge_icon(icon.IconInstance, marker.mission)
     for icon in icons[len(markers) :]:
         park_minimap_icon(icon)
 
@@ -838,7 +931,6 @@ def start() -> None:
     now = time.monotonic()
     State.markers = {}
     State.sources = []
-    State.tinted = {}
     State.sized = {}
     State.failed = set()
     State.signature = None
@@ -898,10 +990,13 @@ def on_disable() -> None:
     parked = {icon.IconInstance._path_name() for icon in ours if icon.IconInstance}
     for icon in ours:
         attempt("hiding minimap icons", park_minimap_icon, icon)
+    for obj, _ in list(State.drawn.values()):
+        attempt("resetting icons", draw_edge_icon, obj(), None)
     for path, (obj, _) in list(State.tinted.items()):
         if path not in parked:
             attempt("resetting colours", tint, obj(), None)
-    State.tinted = {}
+    # The parked ones stay hidden, so remember that for when the mod is turned on again.
+    State.tinted = {path: State.tinted[path] for path in parked if path in State.tinted}
     for obj, _ in list(State.sized.values()):
         attempt("resetting sizes", set_size, obj(), 100)
     State.sized = {}

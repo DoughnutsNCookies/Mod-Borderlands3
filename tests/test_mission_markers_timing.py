@@ -108,9 +108,54 @@ mm.State.tinted = {}
 mm.State.looks = {"Main": 0, "Gold": 1, "Head": 2}
 
 
+class Clip:
+    """A part of the HUD: the picture the game puts in an icon, or its surface for drawing on."""
+
+    def __init__(self, name=""):
+        self.name, self.visible, self.shapes, self.stale = name, True, [], False
+
+    def GetMemberValue(self, _name):
+        return NS(AsString=self.name)
+
+    def SetVisible(self, shown):  # the game ignores SetMemberValue("visible")
+        self.visible = shown
+
+    def Invoke(self, name, values):
+        assert not self.stale, "drawing on this does nothing now"
+        values = [v.ASInt if v.ASType == 3 else v.AsNumber for v in values]
+        if name == "clear":
+            self.shapes = []
+        elif name == "beginFill":
+            self.shapes.append((values[0], []))
+        elif name == "lineTo":
+            self.shapes[-1][1].append(tuple(values))
+        return NS(), values
+
+
 class Icon:
     def __init__(self, name):
-        self.name, self.colour, self.size = name, None, 100
+        self.name, self.flat, self.size = name, None, 100
+        self.surface, self.parts = Clip(), [Clip("iconBounds"), Clip("instance147")]
+
+    def GetMemberValue(self, name):
+        self.surface.stale = name != "graphics"
+        return NS(AsObject=self.surface) if name == "graphics" else NS(ASInt=len(self.parts))
+
+    def Invoke(self, name, values):
+        assert name == "getChildAt"
+        self.surface.stale = True  # as in the game
+        return NS(AsObject=self.parts[values[0].ASInt]), values
+
+    @property
+    def colour(self):
+        """What you'd see: the drawing if there is one, otherwise the flat colour."""
+        assert bool(self.surface.shapes) != self.parts[1].visible, "one or the other"
+        assert self.parts[0].visible, "the game needs this one for the size"
+        if self.flat == "hidden" or not self.surface.shapes:
+            return self.flat
+        assert self.flat is None, "a flat colour would cover the border"
+        fill = next(f for f, _ in self.surface.shapes if f not in (0x0C1016, 0xFFFFFF))
+        return tuple((fill >> s & 255) / 255 for s in (16, 8, 0))
 
     def _path_name(self):
         return self.name
@@ -120,7 +165,7 @@ class Icon:
         self.size = x
 
     def SetColorTransform(self, t):
-        self.colour = None if t.Multiply.R else (t.Add.R, t.Add.G, t.Add.B) if t.Multiply.A else "hidden"
+        self.flat = None if t.Multiply.R else (t.Add.R, t.Add.G, t.Add.B) if t.Multiply.A else "hidden"
 
 
 rgb = lambda i: tuple(c / 255 for c in mm.COLOURS[i][1])
@@ -130,6 +175,20 @@ for mission, number in (("Gold", 1), ("Head", 2), ("Gold", 1), ("Main", 0)):
     assert shared.colour == rgb(number), (mission, shared.colour)
 mm.tint(shared, None)
 assert shared.colour is None
+
+# The drawing has a dark border, or a white one for the tracked mission, and can be put back
+drawing = Icon("drawn")
+mm.draw_edge_icon(drawing, "Gold")
+assert [f for f, _ in drawing.surface.shapes] == [0x0C1016, 0xFF3CDC, 0x0C1016] and drawing.colour == rgb(1)
+widths = [max(x for x, _ in corners) for _, corners in drawing.surface.shapes]
+assert widths == sorted(widths, reverse=True) and 25 < widths[0] < 32.5, "border outside, within the icon"
+mm.draw_edge_icon(drawing, "Gold", True)
+assert [f for f, _ in drawing.surface.shapes][:3] == [0xFFFFFF, 0x0C1016, 0xFF3CDC]
+mm.draw_edge_icon(drawing, None)
+assert drawing.colour is None and not drawing.surface.shapes and drawing.parts[1].visible
+mm.State.looks["Round"] = len(mm.COLOURS)  # the first one after the diamonds
+mm.draw_edge_icon(drawing, "Round")
+assert len(drawing.surface.shapes[0][1]) == 24, "its shape shows on the edge too"
 
 # ---- Minimap: every other quest stays on it, whichever one is tracked
 entries, waiting = [], []
@@ -257,38 +316,57 @@ mm.hide_dlc_offers(viewer, False)
 assert dlc.IconActor().StaticMesh.bVisible and dlc.IconActor().at.X == 30.0, "comes back when turned off"
 mm.hide_dlc.value = False
 assert mm.dlc_offer_ids() == set()
-# The minimap and the big map have a camera each. An icon made while playing belongs to the minimap's,
-# so opening the map has to move it, even if the game's own function only adds it to the list.
+
+# The minimap and the big map have a camera each, and an icon belongs to one of them. Opening and
+# closing the map has to move it, even if the game's own function only adds it to the list.
 for game_moves_it in (True, False):
     big, mini = NS(Name="big", ShowOnlyActors=[]), NS(Name="mini", ShowOnlyActors=[])
     mesh = NS(OwningSceneCapture=mini, bVisible=True)
     mesh.SetOwningSceneCapture = lambda c, m=mesh: setattr(m, "OwningSceneCapture", c)
-    numbers, added = {"Minimap Active": 1}, []
-    made = NS(StaticMesh=mesh, SpriteMaterial=NS(SetScalarParameterValue=numbers.__setitem__),
-              K2_GetActorLocation=lambda: NS(X=0.0, Y=0.0, Z=0.0))
+    numbers, added = {"Minimap Active": 1, "Icon Size Scale": 1.8}, []
+    made = NS(StaticMesh=mesh, SpriteMaterial=NS(SetScalarParameterValue=numbers.__setitem__,
+                                                 K2_GetScalarParameterValue=numbers.get),
+              K2_GetActorLocation=lambda: NS(X=0.0, Y=0.0, Z=0.0), _get_address=lambda: 1)
     mini.ShowOnlyActors.append(made)
 
-    def add(actor, moves=game_moves_it):
+    def add(actor, moves=game_moves_it, big=big, mini=mini, added=added):
         added.append(actor)
-        big.ShowOnlyActors.append(actor)
+        camera = big if view.bShowingZoneMap else mini
+        camera.ShowOnlyActors.append(actor)
         if moves:
-            actor.StaticMesh.OwningSceneCapture = big
+            actor.StaticMesh.OwningSceneCapture = camera
 
     view = NS(SceneCapture_MainView=big, SceneCapture_MiniMap=mini, bShowingZoneMap=False,
-              IsViewingCurrentLevel=lambda: True, AddActorToZoneMapView=add,
-              MapStaticMissionIcons=[], MapDynamicMissionIcons=[])
+              bShowingMiniMap=True, IsViewingCurrentLevel=lambda: True, AddActorToZoneMapView=add,
+              MapStaticMissionIcons=[], MapDynamicMissionIcons=[],
+              MinimapSpringArm=NS(TargetArmLength=5000.0))
     mm.State.markers = {"a": mm.Marker("Side", Weak(None), 0.0, map_icon=Weak(made))}
     mm.update_map(view)
-    assert mesh.OwningSceneCapture is mini and not added, "left alone while playing"
-    view.bShowingZoneMap = True
-    for _ in range(3):
+    assert mesh.OwningSceneCapture is mini and not added, "nothing to do while playing"
+    for _ in range(2):
+        view.bShowingZoneMap, view.bShowingMiniMap = True, False
+        mini.ShowOnlyActors.clear()  # the game empties the other camera's list
+        for _ in range(3):
+            mm.update_map(view)
+        assert mesh.OwningSceneCapture is big and big.ShowOnlyActors == [made], "once, on the big map"
+        assert numbers["Minimap Active"] == 0
+        view.bShowingZoneMap = False
         mm.update_map(view)
-    assert mesh.OwningSceneCapture is big and added == [made], "moved once, when the map opens"
-    assert numbers["Minimap Active"] == 0
-    # The game empties the list when the map closes, so the next time needs it again
-    big.ShowOnlyActors.clear()
+        assert mesh.OwningSceneCapture is big, "neither map is showing yet"
+        view.bShowingMiniMap = True
+        big.ShowOnlyActors.clear()
+        for _ in range(3):
+            mm.update_map(view)
+        assert mesh.OwningSceneCapture is mini and mini.ShowOnlyActors == [made], "and back again"
+        assert numbers["Minimap Active"] == 1
+    assert len(added) == 4
+    # Driving zooms the minimap out 4 times, and the marker keeps its size. The big map isn't affected.
+    view.MinimapSpringArm.TargetArmLength = 20000.0
     mm.update_map(view)
-    assert big.ShowOnlyActors == [made]
+    assert abs(numbers["Icon Size Scale"] - 7.2) < 0.01
+    view.bShowingZoneMap, view.bShowingMiniMap = True, False
+    mm.update_map(view)
+    assert numbers["Icon Size Scale"] == 1.8
 mm.State.markers = {}
 
 print("Mission Markers timing, sizes, colours and minimap: all checks passed")
