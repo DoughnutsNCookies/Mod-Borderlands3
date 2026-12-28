@@ -10,7 +10,7 @@ $history = Join-Path $env:USERPROFILE 'Documents\My Games\Borderlands 3 Save His
 if (Get-Process Borderlands3 -ErrorAction SilentlyContinue) { 'Game is running: restart it to load this version.' }
 if (-not (Test-Path $mods)) { throw "SDK not found at $mods" }
 
-foreach ($name in 'map_reveal', 'save_history', 'driving_zoom', 'mission_markers', 'quick_travel', 'unlimited_boost', 'skip_dialogue', 'unlimited_eridium', 'unlimited_keys', 'lucky_slots', 'unlimited_money', 'dps_tracker') {
+foreach ($name in 'map_reveal', 'save_history', 'driving_zoom', 'mission_markers', 'quick_travel', 'unlimited_boost', 'skip_dialogue', 'unlimited_eridium', 'unlimited_keys', 'lucky_slots', 'unlimited_money', 'dps_tracker', 'chest_ammo') {
     $target = Join-Path $mods $name
     New-Item -ItemType Directory -Force $target | Out-Null
     Copy-Item "$PSScriptRoot\$name\*.py", "$PSScriptRoot\$name\pyproject.toml" $target -Force

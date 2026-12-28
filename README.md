@@ -16,6 +16,7 @@ Sean's personal Borderlands 3 mods, for playing the story without the chores. Th
 | **Unlimited Money** | Gives you $100,000,000, and tops it back up when you have less than half of that. It stays with your character, even if you turn the mod off. |
 | **Lucky Slots** | Every spin on a slot machine wins the prize you chose for that machine in the Mods menu. It starts on legendaries. |
 | **DPS Tracker** | Shows your damage per second above the XP bar. After a fight it dims and shows that fight's average. |
+| **Chest Ammo** | Chests and other containers are more likely to have ammo for the weapon you're holding when you open them. |
 
 Each one can be turned on and off on its own in the game's Mods menu, which also has their settings.
 

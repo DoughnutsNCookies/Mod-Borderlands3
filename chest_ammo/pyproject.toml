@@ -1,0 +1,11 @@
+[project]
+name = "chest_ammo"
+version = "0.1.0"
+authors = [{ name = "Sean" }]
+description = "Chests are more likely to have ammo for the weapon you're holding."
+
+[tool.sdkmod]
+name = "Chest Ammo"
+supported_games = ["BL3"]
+coop_support = "HostOnly"
+auto_enable = true
