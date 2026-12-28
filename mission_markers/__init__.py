@@ -87,6 +87,7 @@ class Marker:
     in_world: bool = True
     number: int = 0
     map_icon: WeakPointer = field(default_factory=WeakPointer)
+    on_big_map: bool | None = None  # which map is drawing it
     target: WrappedStruct | None = None
     missing_since: float | None = None
 
@@ -113,6 +114,7 @@ class State:
     tinted: dict[str, tuple[WeakPointer, int]] = {}
     sized: dict[str, tuple[WeakPointer, int]] = {}
     drawn: dict[str, tuple[WeakPointer, Any]] = {}
+    painted: dict[str, WeakPointer] = {}  # the game's map icons that have our picture
     menu_open: bool = False
     add_icons_at: float = 0.0
     next_number: int = 1
@@ -125,6 +127,12 @@ def log(message: str) -> None:
 
 def deref(value: Any) -> UObject | None:
     return value() if isinstance(value, WeakPointer) or callable(value) else value
+
+
+def exists(obj: UObject | None) -> bool:
+    """The game can destroy an object and leave its address behind. Using that crashes the game, and
+    Python can't catch it. A weak pointer looks it up in the game's list of objects instead."""
+    return obj is not None and WeakPointer(obj)() == obj
 
 
 def live(cls: str, exact: bool = False) -> list[UObject]:
@@ -521,7 +529,7 @@ def create_map_icon(marker: Marker, viewer: UObject) -> None:
     icon = spawned[0] if isinstance(spawned, tuple) else spawned
     if icon is None:
         return
-    marker.map_icon = WeakPointer(icon)
+    marker.map_icon, marker.on_big_map = WeakPointer(icon), None
     icon.ZoneMap = viewer
     statics.FinishSpawningActor(icon, transform)
     icon.K2_AttachToComponent(viewer.ZoneMapRoot, "None", 1, 1, 1, False)
@@ -541,7 +549,7 @@ def remove_map_icon(marker: Marker) -> None:
         icon.GbxDestroyActor(True)
 
 
-def show_on_current_map(viewer: UObject, icons: list[UObject]) -> None:
+def show_on_current_map(viewer: UObject, markers: list[Marker]) -> None:
     """The minimap and the big map have a camera each, and an icon is only drawn by one of them. The
     game makes its own icons again when you switch; these stay, so move them. The minimap draws a
     marker on its edge itself, but one inside its area comes from its camera."""
@@ -549,15 +557,15 @@ def show_on_current_map(viewer: UObject, icons: list[UObject]) -> None:
     camera = viewer.SceneCapture_MainView if big else viewer.SceneCapture_MiniMap
     if camera is None or not (big or viewer.bShowingMiniMap):
         return
-    drawn = {actor._get_address() for actor in camera.ShowOnlyActors if actor is not None}
-    for icon in icons:
-        mesh = icon.StaticMesh
-        if mesh.OwningSceneCapture == camera and icon._get_address() in drawn:
+    for marker in markers:
+        icon = marker.map_icon()
+        if icon is None or marker.on_big_map == big:
             continue
         viewer.AddActorToZoneMapView(icon)
-        if mesh.OwningSceneCapture != camera:
-            mesh.SetOwningSceneCapture(camera)
+        if icon.StaticMesh.OwningSceneCapture != camera:
+            icon.StaticMesh.SetOwningSceneCapture(camera)
         icon.SpriteMaterial.SetScalarParameterValue("Minimap Active", 0 if big else 1)
+        marker.on_big_map = big
 
 
 def keep_size(viewer: UObject, icons: list[UObject]) -> None:
@@ -572,6 +580,7 @@ def keep_size(viewer: UObject, icons: list[UObject]) -> None:
 
 
 def tracked_map_icons(viewer: UObject) -> list[UObject]:
+    """The game's own icons for the tracked mission. The others are missions you could accept."""
     ids = tracked_ids()
     found = [
         deref(info.IconActor)
@@ -579,18 +588,18 @@ def tracked_map_icons(viewer: UObject) -> list[UObject]:
         for info in icons
         if (info.IconGuid.A, info.IconGuid.B) in ids
     ]
-    return [icon for icon in found if icon is not None]
+    return [icon for icon in found if exists(icon) and exists(icon.SpriteMaterial)]
 
 
 def update_map(viewer: UObject) -> None:
     show = bool(not viewer.bShowingZoneMap or viewer.IsViewingCurrentLevel())
-    icons = []
+    markers = []
     for marker in State.markers.values():
         icon = marker.map_icon()
         if icon is None:
             create_map_icon(marker, viewer)
             continue
-        icons.append(icon)
+        markers.append(marker)
         if bool(icon.StaticMesh.bVisible) != show:
             icon.StaticMesh.SetVisibility(show, False)
         position = map_position(marker)
@@ -599,24 +608,24 @@ def update_map(viewer: UObject) -> None:
             icon.SpriteMaterial.SetVectorParameterValue(
                 "POI_WPO_Offset", colour(position.X, position.Y, position.Z, 1)
             )
-    show_on_current_map(viewer, icons)
+    show_on_current_map(viewer, markers)
+    icons = [icon for icon in (marker.map_icon() for marker in markers) if icon is not None]
     keep_size(viewer, icons + tracked_map_icons(viewer))
     colour_tracked_map_icons(viewer, State.tracked)
 
 
 def colour_tracked_map_icons(viewer: UObject, mission: str | None) -> None:
-    ids = tracked_ids()
-    for icons in (viewer.MapStaticMissionIcons, viewer.MapDynamicMissionIcons):
-        for info in icons:
-            icon = deref(info.IconActor)
-            material = icon and icon.SpriteMaterial
-            if not material:
-                continue
-            # The rest are missions you could accept, which keep the game's own icon.
-            theirs = mission and (info.IconGuid.A, info.IconGuid.B) in ids
-            wanted = texture(mission, tracked=True) if theirs else icon.SpriteTexture
-            if wanted and material.K2_GetTextureParameterValue("Texture") != wanted:
-                material.SetTextureParameterValue("Texture", wanted)
+    """Never ask a material for its texture: if the game has unloaded that, it crashes."""
+    tracked = tracked_map_icons(viewer) if mission else []
+    painted = {icon._path_name(): WeakPointer(icon) for icon in tracked}
+    for path, pointer in State.painted.items():
+        icon = pointer()
+        # The game uses this one for something else now.
+        if path not in painted and icon is not None and exists(icon.SpriteMaterial):
+            icon.SpriteMaterial.SetTextureParameterValue("Texture", icon.SpriteTexture)
+    for icon in tracked:
+        icon.SpriteMaterial.SetTextureParameterValue("Texture", texture(mission, tracked=True))
+    State.painted = painted
 
 
 def hide_dlc_offers(viewer: UObject, hide: bool) -> None:
@@ -625,7 +634,7 @@ def hide_dlc_offers(viewer: UObject, hide: bool) -> None:
         for info in icons:
             kind = info.MissionWaypointEntry.PointOfInterestType
             icon = deref(info.IconActor)
-            if icon is None or kind is None or kind.Name != DLC_OFFER_POI:
+            if not exists(icon) or kind is None or kind.Name != DLC_OFFER_POI:
                 continue
             here = info.IconLocation
             # Moved as well, or its name would still pop up when you point at the empty spot.

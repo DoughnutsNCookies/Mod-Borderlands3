@@ -11,11 +11,13 @@ sys.path.insert(0, str(Path(__file__).parents[1]))
 
 
 class Weak:
+    destroyed = []
+
     def __init__(self, obj=None):
         self.obj = obj
 
     def __call__(self):
-        return self.obj
+        return None if any(gone is self.obj for gone in Weak.destroyed) else self.obj
 
 
 class Generic:
@@ -285,14 +287,28 @@ assert mm.tracked_ids() == {(7, 8)} and mm.dlc_offer_ids() == {(21, 1)}
 mm.State.tracked = "Main"
 
 
+class Material:
+    def __init__(self, icon):
+        self.icon = icon
+
+    def SetTextureParameterValue(self, _name, picture):
+        assert not getattr(self, "gone", False), "the game would crash here"
+        self.icon.now = picture
+
+    def K2_GetTextureParameterValue(self, _name):
+        raise AssertionError("crashes the game when that texture has been unloaded")
+
+
 class MapIcon:
     def __init__(self, x):
         self.at, self.SpriteTexture = V(x), "game's own"
         self.StaticMesh = NS(bVisible=True)
         self.StaticMesh.SetVisibility = lambda on, _c, m=self.StaticMesh: setattr(m, "bVisible", on)
         self.now = "game's own"
-        self.SpriteMaterial = NS(K2_GetTextureParameterValue=lambda _n: self.now,
-                                 SetTextureParameterValue=lambda _n, t: setattr(self, "now", t))
+        self.path, self.SpriteMaterial = f"icon{x}", Material(self)
+
+    def _path_name(self):
+        return self.path
 
     def K2_GetActorLocation(self):
         return self.at
@@ -308,31 +324,52 @@ tracked_one, normal, dlc = (on_map((7, 8), 10.0, "POI_MissionObjective"), on_map
 viewer.MapStaticMissionIcons, viewer.MapDynamicMissionIcons = [tracked_one, normal, dlc], []
 mm.texture = lambda mission, tracked=False: f"{mission} tracked"
 mm.colour_tracked_map_icons(viewer, "Main")
+mm.colour_tracked_map_icons(viewer, "Main")
 mm.hide_dlc_offers(viewer, True)
 assert [i.IconActor().now for i in (tracked_one, normal, dlc)] == ["Main tracked", "game's own", "game's own"]
 assert [i.IconActor().StaticMesh.bVisible for i in (tracked_one, normal, dlc)] == [True, True, False]
 assert dlc.IconActor().at.X > 1_000_000
 mm.hide_dlc_offers(viewer, False)
 assert dlc.IconActor().StaticMesh.bVisible and dlc.IconActor().at.X == 30.0, "comes back when turned off"
+# The game uses the tracked mission's icon for one you could accept: it gets its own picture back
+tracked_one.IconGuid = NS(A=20, B=1)
+mm.colour_tracked_map_icons(viewer, "Main")
+assert tracked_one.IconActor().now == "game's own"
+tracked_one.IconGuid = NS(A=7, B=8)
+mm.colour_tracked_map_icons(viewer, "Main")
+mm.colour_tracked_map_icons(viewer, None)
+assert tracked_one.IconActor().now == "game's own", "and when the mod is turned off"
+
+# The game destroyed an icon or its material but still lists it (this crashed the game on 28 December)
+mm.colour_tracked_map_icons(viewer, "Main")
+stale = tracked_one.IconActor()
+stale.SpriteMaterial.gone = True
+Weak.destroyed = [stale.SpriteMaterial]
+mm.colour_tracked_map_icons(viewer, "Main")
+mm.colour_tracked_map_icons(viewer, None)
+assert mm.tracked_map_icons(viewer) == []
+Weak.destroyed = [stale, dlc.IconActor()]
+assert mm.tracked_map_icons(viewer) == []
+mm.hide_dlc_offers(viewer, True)
+Weak.destroyed = []
+assert dlc.IconActor().StaticMesh.bVisible, "left alone"
 mm.hide_dlc.value = False
 assert mm.dlc_offer_ids() == set()
 
 # The minimap and the big map have a camera each, and an icon belongs to one of them. Opening and
 # closing the map has to move it, even if the game's own function only adds it to the list.
 for game_moves_it in (True, False):
-    big, mini = NS(Name="big", ShowOnlyActors=[]), NS(Name="mini", ShowOnlyActors=[])
+    big, mini = NS(Name="big"), NS(Name="mini")
     mesh = NS(OwningSceneCapture=mini, bVisible=True)
     mesh.SetOwningSceneCapture = lambda c, m=mesh: setattr(m, "OwningSceneCapture", c)
     numbers, added = {"Minimap Active": 1, "Icon Size Scale": 1.8}, []
     made = NS(StaticMesh=mesh, SpriteMaterial=NS(SetScalarParameterValue=numbers.__setitem__,
                                                  K2_GetScalarParameterValue=numbers.get),
-              K2_GetActorLocation=lambda: NS(X=0.0, Y=0.0, Z=0.0), _get_address=lambda: 1)
-    mini.ShowOnlyActors.append(made)
+              K2_GetActorLocation=lambda: NS(X=0.0, Y=0.0, Z=0.0))
 
     def add(actor, moves=game_moves_it, big=big, mini=mini, added=added):
-        added.append(actor)
         camera = big if view.bShowingZoneMap else mini
-        camera.ShowOnlyActors.append(actor)
+        added.append(camera.Name)
         if moves:
             actor.StaticMesh.OwningSceneCapture = camera
 
@@ -341,25 +378,24 @@ for game_moves_it in (True, False):
               MapStaticMissionIcons=[], MapDynamicMissionIcons=[],
               MinimapSpringArm=NS(TargetArmLength=5000.0))
     mm.State.markers = {"a": mm.Marker("Side", Weak(None), 0.0, map_icon=Weak(made))}
-    mm.update_map(view)
-    assert mesh.OwningSceneCapture is mini and not added, "nothing to do while playing"
+    for _ in range(3):
+        mm.update_map(view)
+    assert mesh.OwningSceneCapture is mini and added == ["mini"], "once, while playing"
     for _ in range(2):
+        added.clear()
         view.bShowingZoneMap, view.bShowingMiniMap = True, False
-        mini.ShowOnlyActors.clear()  # the game empties the other camera's list
         for _ in range(3):
             mm.update_map(view)
-        assert mesh.OwningSceneCapture is big and big.ShowOnlyActors == [made], "once, on the big map"
+        assert mesh.OwningSceneCapture is big and added == ["big"], "once, on the big map"
         assert numbers["Minimap Active"] == 0
         view.bShowingZoneMap = False
         mm.update_map(view)
         assert mesh.OwningSceneCapture is big, "neither map is showing yet"
         view.bShowingMiniMap = True
-        big.ShowOnlyActors.clear()
         for _ in range(3):
             mm.update_map(view)
-        assert mesh.OwningSceneCapture is mini and mini.ShowOnlyActors == [made], "and back again"
+        assert mesh.OwningSceneCapture is mini and added == ["big", "mini"], "and back again"
         assert numbers["Minimap Active"] == 1
-    assert len(added) == 4
     # Driving zooms the minimap out 4 times, and the marker keeps its size. The big map isn't affected.
     view.MinimapSpringArm.TargetArmLength = 20000.0
     mm.update_map(view)
