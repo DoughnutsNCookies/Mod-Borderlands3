@@ -15,6 +15,7 @@ Sean's personal Borderlands 3 mods, for playing the story without the chores. Th
 | **Unlimited Keys** | Gives you 999 golden keys and 999 diamond keys, and tops them back up when you have less than half. The game shares keys between all your characters. |
 | **Unlimited Money** | Gives you $100,000,000, and tops it back up when you have less than half of that. It stays with your character, even if you turn the mod off. |
 | **Lucky Slots** | Every spin on a slot machine wins the prize you chose for that machine in the Mods menu. It starts on legendaries. |
+| **DPS Tracker** | Shows your damage per second above the XP bar. After a fight it dims and shows that fight's average. |
 
 Each one can be turned on and off on its own in the game's Mods menu, which also has their settings.
 
@@ -34,7 +35,7 @@ It also puts Save History's restore tool in place. Back up your saves before try
 
 ## Mission Markers
 
-The main mission is an orange diamond. Side missions are pink, lime, purple and yellow diamonds, then the same colours as circles, squares and triangles, so 16 side missions all look different on the big map. The tracked mission's icon there is bigger, with a white edge.
+The main mission is an orange diamond. Side missions are pink, lime, purple and yellow diamonds, then the same colours as circles, squares and triangles, so 16 side missions all look different on the big map and the minimap. The tracked mission's icon is bigger, with a white edge.
 
 - Missions that continue on another map are marked at the exit that leads there. Several at one exit are placed side by side.
 - On the minimap, the closest marker is the biggest. "Size by distance" turns that off.

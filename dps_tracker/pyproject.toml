@@ -1,0 +1,11 @@
+[project]
+name = "dps_tracker"
+version = "0.1.0"
+authors = [{ name = "Sean" }]
+description = "Shows your damage per second above the XP bar."
+
+[tool.sdkmod]
+name = "DPS Tracker"
+supported_games = ["BL3"]
+coop_support = "ClientSide"
+auto_enable = true
