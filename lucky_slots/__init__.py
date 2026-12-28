@@ -144,7 +144,9 @@ def fill(box: UObject, path: str) -> None:
             for entry in ours.BalancedItems:
                 entry.Weight.BaseValueConstant = entry.Weight.BaseValueScale = 0
             first, second = ours.BalancedItems[0], ours.BalancedItems[1]
-            first.ItemPoolData, first.InventoryBalanceData = None, item
+            # The first is only a link to the item. The game drops the second, or nothing without it.
+            first.InventoryBalanceData = first.ResolvedInventoryBalanceData = item
+            first.ItemPoolData = None
             first.Weight.BaseValueConstant = first.Weight.BaseValueScale = 1
             second.ItemPoolData = own  # never picked, but the game won't unload it
             part.ItemPool = ours

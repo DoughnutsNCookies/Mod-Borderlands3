@@ -110,7 +110,7 @@ assert hopeless.reels == [None] and not errors
 
 # One exact item: it's the only thing in that machine's box, and nothing else in the game changes
 def entry(pool=None, item=None):
-    return NS(ItemPoolData=pool, InventoryBalanceData=item, Weight=NS(BaseValueConstant=1, BaseValueScale=1))
+    return NS(ItemPoolData=pool, InventoryBalanceData=item, ResolvedInventoryBalanceData=item, Weight=NS(BaseValueConstant=1, BaseValueScale=1))
 
 
 def contents(pool):
@@ -118,7 +118,7 @@ def contents(pool):
     found = []
     for e in pool.BalancedItems:
         if e.Weight.BaseValueConstant * e.Weight.BaseValueScale > 0:
-            found += contents(e.ItemPoolData) if e.ItemPoolData else [e.InventoryBalanceData]
+            found += contents(e.ItemPoolData) if e.ItemPoolData else [e.ResolvedInventoryBalanceData]
     return found
 
 
