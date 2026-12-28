@@ -11,6 +11,7 @@ Sean's personal Borderlands 3 mods, for playing the story without the chores. Th
 | **Quick Travel** | Skips the 6.5-second purple tunnel when you fast travel. Loading screens between maps are not affected. |
 | **Unlimited Boost** | Boost never runs out in the vehicle you're in. |
 | **Skip Dialogue** | Press Y while someone is talking to jump to the next subtitle. |
+| **Unlimited Eridium** | Gives you 100,000 Eridium, and tops it back up when you have less than half of that. It stays with your character, even if you turn the mod off. |
 
 Each one can be turned on and off on its own in the game's Mods menu, which also has their settings.
 
