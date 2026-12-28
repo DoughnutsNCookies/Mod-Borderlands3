@@ -780,6 +780,9 @@ def update_minimap(now: float) -> None:
         State.add_icons_at = now + 1
         for marker in markers[len(icons) :]:
             add_minimap_icon(widget, marker.map_icon())
+        # Adding one can move the game's whole list. Writing to where it was would damage whatever is
+        # there now, and crash the game some time later, so look them up again.
+        icons = our_minimap_icons(widget)
 
     for icon, marker in zip(icons, markers, strict=False):
         place = map_position(marker)

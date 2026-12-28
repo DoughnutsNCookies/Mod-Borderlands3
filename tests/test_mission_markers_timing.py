@@ -196,12 +196,28 @@ assert len(drawing.surface.shapes[0][1]) == 24, "its shape shows on the edge too
 entries, waiting = [], []
 
 
+class Place(NS):
+    """One place in the game's list. Writing to it after the list has moved corrupts the game."""
+
+    def __setattr__(self, name, value):
+        assert not self.__dict__.get("moved"), f"wrote {name} to the list's old place"
+        self.__dict__[name] = value
+
+
+def move_list():
+    for i, old in enumerate(entries):
+        if isinstance(old, Place):
+            entries[i] = Place(**old.__dict__)
+            old.__dict__["moved"] = True
+
+
 def begin(component):
     p = component.MinimapIconProperties
     # The real game quietly ignores an icon without all of these.
     if not (getattr(p, "bClampRadarEdge", False) and p.TargetActor and p.ZoneMapPOIData.PointOfInterestType):
         return
-    waiting.append(NS(TrackedType=0, bStaticIconLocation=True, IconFrameName="Waypoint", bClampRadarEdge=False,
+    move_list()
+    waiting.append(Place(TrackedType=0, bStaticIconLocation=True, IconFrameName="Waypoint", bClampRadarEdge=False,
                       IconLocation=V(), TargetActor=p.TargetActor, IconInstance=Icon(f"i{len(entries) + len(waiting)}")))
 
 
