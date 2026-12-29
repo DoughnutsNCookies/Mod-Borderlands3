@@ -17,6 +17,7 @@ Sean's personal Borderlands 3 mods, for playing the story without the chores. Th
 | **Lucky Slots** | Every spin on a slot machine wins the prize you chose for that machine in the Mods menu. It starts on legendaries. The Claptrap machine can also give only Seein' Dead, Zane's class mod from the Handsome Jackpot DLC, with random or the best rolls. Or pick one of 45 weapons, grenades, shields and artifacts (a type, then the item), and every machine gives that, with the best rolls and anointment for Zane. |
 | **DPS Tracker** | Shows your damage per second above the XP bar. After a fight it dims and shows that fight's average. |
 | **Chest Ammo** | Chests and other containers are more likely to have ammo for the weapon you're holding when you open them. |
+| **Tougher Enemies** | Gives enemies and bosses 10 times their normal health, or 2 to 30 times. Your own health and Zane's clone are unaffected. |
 
 Each one can be turned on and off on its own in the game's Mods menu, which also has their settings.
 
@@ -74,6 +75,7 @@ Get-ChildItem tests\test_*.py | ForEach-Object { python $_.FullName }
 
 ## Good to know
 
+- Tougher Enemies also makes allies with an enemy-style health bar, such as Lilith, tougher.
 - Only played in single player. Co-op is untested.
 - Not tried with every map, vehicle or DLC.
 

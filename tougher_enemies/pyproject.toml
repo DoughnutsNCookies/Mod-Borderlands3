@@ -1,0 +1,11 @@
+[project]
+name = "tougher_enemies"
+version = "0.1.0"
+authors = [{ name = "Sean" }]
+description = "Gives enemies and bosses more health: 10 times as much, or as much as you choose."
+
+[tool.sdkmod]
+name = "Tougher Enemies"
+supported_games = ["BL3"]
+coop_support = "HostOnly"
+auto_enable = true
