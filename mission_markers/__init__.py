@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 
 import unrealsdk
-from mods_base import BoolOption, HiddenOption, build_mod, get_pc, hook
+from mods_base import BoolOption, HiddenOption, ObjectFlags, build_mod, get_pc, hook
 from unrealsdk import logging, make_struct
 from unrealsdk.hooks import Type
 from unrealsdk.unreal import BoundFunction, UObject, WeakPointer, WrappedStruct
@@ -39,6 +39,9 @@ LOOKS = 1 + (len(COLOURS) - 1) * len(SHAPES)
 ICONS = Path(__file__).parent / "icons"
 
 UPDATE_SECONDS = 0.25
+# The game can give an icon its own picture back, and there's no safe way to ask which one it has.
+REPAINT_SECONDS = 2.0
+BEING_DESTROYED = 0x8000 | 0x10000  # the game's RF_BeginDestroyed and RF_FinishDestroyed
 # Looking for markers takes about 25 ms, so only do it when something has changed.
 LOOK_AFTER_LOAD = (2.0, 8.0, 20.0)
 LOOK_AFTER_CHANGE = (0.3, 3.0)
@@ -119,6 +122,9 @@ class State:
     sized: dict[str, tuple[WeakPointer, int]] = {}
     drawn: dict[str, tuple[WeakPointer, Any]] = {}
     painted: dict[str, WeakPointer] = {}  # the game's map icons that have our picture
+    painted_as: Any = None
+    repaint_at: float = 0.0
+    keeper: WeakPointer = WeakPointer()
     menu_open: bool = False
     add_icons_at: float = 0.0
     next_number: int = 1
@@ -135,8 +141,15 @@ def deref(value: Any) -> UObject | None:
 
 def exists(obj: UObject | None) -> bool:
     """The game can destroy an object and leave its address behind. Using that crashes the game, and
-    Python can't catch it. A weak pointer looks it up in the game's list of objects instead."""
-    return obj is not None and WeakPointer(obj)() == obj
+    Python can't catch it. A weak pointer looks it up in the game's list of objects instead. That list
+    still has the ones it's in the middle of destroying, which are just as dangerous to use."""
+    return obj is not None and WeakPointer(obj)() == obj and not obj.ObjectFlags & BEING_DESTROYED
+
+
+def material_of(icon: UObject | None) -> UObject | None:
+    """What a map icon is drawn with, or None if it can't be changed safely."""
+    material = icon.SpriteMaterial if exists(icon) else None
+    return material if exists(material) else None
 
 
 def live(cls: str, exact: bool = False) -> list[UObject]:
@@ -394,16 +407,26 @@ def appearance(mission: str) -> tuple[str, str]:
     return COLOURS[colour_number][0], SHAPES[shape]
 
 
+def keep_loaded(obj: UObject) -> None:
+    """The game unloads what nothing is using. An icon could be given a picture that's just being
+    unloaded, and drawing it would crash the game later on."""
+    keeper = State.keeper()
+    if keeper is None:
+        keeper = unrealsdk.construct_object("ObjectReferencer", None, "None", ObjectFlags.KEEP_ALIVE)
+        State.keeper = WeakPointer(keeper)
+    keeper.ReferencedObjects.append(obj)
+
+
 def texture(mission: str, tracked: bool = False) -> UObject | None:
     name = "_".join(appearance(mission)) + ("_tracked" if tracked else "")
-    # The game unloads textures nothing is using, so this may need to load it again.
     found = State.textures.get(name, WeakPointer())()
-    if found is None:
+    if not exists(found):
         library = unrealsdk.find_class("KismetRenderingLibrary").ClassDefaultObject
         path = (ICONS / f"{name}.png").as_posix()
         found = library.ImportFileAsTexture2D(get_pc(possibly_loading=True), path)
         if found is None:
             raise RuntimeError(f"couldn't load {path}")
+        attempt("keeping the pictures loaded", keep_loaded, found)
         State.textures[name] = WeakPointer(found)
     return found
 
@@ -550,8 +573,10 @@ def create_map_icon(marker: Marker, viewer: UObject) -> None:
     icon.K2_AttachToComponent(viewer.ZoneMapRoot, "None", 1, 1, 1, False)
     mesh = icon.StaticMesh
     icon.POIMeshComponent = mesh
-    icon.SpriteMaterial.SetTextureParameterValue("Texture", texture(marker.mission))
-    icon.SpriteMaterial.SetScalarParameterValue("Icon Size Scale", MAP_ICON_SCALE)
+    picture = texture(marker.mission)
+    if (material := material_of(icon)) is not None:
+        material.SetTextureParameterValue("Texture", picture)
+        material.SetScalarParameterValue("Icon Size Scale", MAP_ICON_SCALE)
     mesh.SceneCaptureFlags = 1
     mesh.SetVisibility(True, False)
     viewer.AddActorToZoneMapView(icon)
@@ -574,12 +599,13 @@ def show_on_current_map(viewer: UObject, markers: list[Marker]) -> None:
         return
     for marker in markers:
         icon = marker.map_icon()
-        if icon is None or marker.on_big_map == big:
+        material = material_of(icon)
+        if material is None or marker.on_big_map == big:
             continue
         viewer.AddActorToZoneMapView(icon)
         if icon.StaticMesh.OwningSceneCapture != camera:
             icon.StaticMesh.SetOwningSceneCapture(camera)
-        icon.SpriteMaterial.SetScalarParameterValue("Minimap Active", 0 if big else 1)
+        material.SetScalarParameterValue("Minimap Active", 0 if big else 1)
         marker.on_big_map = big
 
 
@@ -589,7 +615,7 @@ def keep_size(viewer: UObject, icons: list[UObject]) -> None:
     arm = viewer.MinimapSpringArm
     zoomed = max(arm.TargetArmLength / MINIMAP_DISTANCE, 1.0) if arm and viewer.bShowingMiniMap else 1.0
     for icon in icons:
-        material, scale = icon.SpriteMaterial, MAP_ICON_SCALE * zoomed
+        material, scale = material_of(icon), MAP_ICON_SCALE * zoomed
         if material and abs(material.K2_GetScalarParameterValue("Icon Size Scale") - scale) > 0.01:
             material.SetScalarParameterValue("Icon Size Scale", scale)
 
@@ -603,7 +629,7 @@ def tracked_map_icons(viewer: UObject) -> list[UObject]:
         for info in icons
         if (info.IconGuid.A, info.IconGuid.B) in ids
     ]
-    return [icon for icon in found if exists(icon) and exists(icon.SpriteMaterial)]
+    return [icon for icon in found if material_of(icon) is not None]
 
 
 def update_map(viewer: UObject) -> None:
@@ -614,13 +640,16 @@ def update_map(viewer: UObject) -> None:
         if icon is None:
             create_map_icon(marker, viewer)
             continue
+        material = material_of(icon)
+        if material is None:
+            continue  # it's being destroyed, so the next update makes a new one
         markers.append(marker)
         if bool(icon.StaticMesh.bVisible) != show:
             icon.StaticMesh.SetVisibility(show, False)
         position = map_position(marker)
         if position is not None and distance(position, icon.K2_GetActorLocation()) > 50:
             icon.K2_SetActorLocation(position, False, make_struct("HitResult"), True)
-            icon.SpriteMaterial.SetVectorParameterValue(
+            material.SetVectorParameterValue(
                 "POI_WPO_Offset", colour(position.X, position.Y, position.Z, 1)
             )
     show_on_current_map(viewer, markers)
@@ -636,10 +665,17 @@ def colour_tracked_map_icons(viewer: UObject, mission: str | None) -> None:
     for path, pointer in State.painted.items():
         icon = pointer()
         # The game uses this one for something else now.
-        if path not in painted and icon is not None and exists(icon.SpriteMaterial):
-            icon.SpriteMaterial.SetTextureParameterValue("Texture", icon.SpriteTexture)
+        if path not in painted and (material := material_of(icon)) is not None:
+            material.SetTextureParameterValue("Texture", icon.SpriteTexture)
+    now = time.monotonic()
+    paint_as = mission and (appearance(mission), bool(viewer.bShowingZoneMap), bool(viewer.bShowingMiniMap))
+    everything = paint_as != State.painted_as or now >= State.repaint_at
+    if everything:
+        State.painted_as, State.repaint_at = paint_as, now + REPAINT_SECONDS
     for icon in tracked:
-        icon.SpriteMaterial.SetTextureParameterValue("Texture", texture(mission, tracked=True))
+        before = State.painted.get(icon._path_name(), WeakPointer())()
+        if everything or before != icon:
+            material_of(icon).SetTextureParameterValue("Texture", texture(mission, tracked=True))
     State.painted = painted
 
 

@@ -40,6 +40,7 @@ b = types.ModuleType("mods_base")
 b.hook = lambda *_a: lambda f: f
 b.build_mod = lambda: None
 b.BoolOption = b.HiddenOption = Generic
+b.ObjectFlags = NS(KEEP_ALIVE=0x80)
 b.get_pc = lambda possibly_loading=False: pc
 sys.modules |= {"unrealsdk": u, "unrealsdk.hooks": h, "unrealsdk.unreal": r, "mods_base": b}
 mm = importlib.import_module("mission_markers")
@@ -47,7 +48,8 @@ mm = importlib.import_module("mission_markers")
 clock, looks = [100.0], []
 mm.time = NS(monotonic=lambda: clock[0])
 parts = [0] * 20
-viewer = NS(MinimapSpringArm=NS(TargetArmLength=5000.0), bEchoMenuOpen=False, bShowingZoneMap=False)
+viewer = NS(MinimapSpringArm=NS(TargetArmLength=5000.0), bEchoMenuOpen=False, bShowingZoneMap=False,
+            bShowingMiniMap=True)
 pc = NS(PlayerMissionComponent=None, SpawnedZoneMap=viewer, Pawn=NS(), Outer=NS(Outer=NS(Levels=parts)))
 quests, loaded = {"Main"}, {"Main"}  # accepted, and the ones whose markers are in the map
 mm.signature = lambda _pc: tuple(sorted(quests))
@@ -317,18 +319,22 @@ mm.State.tracked = "Main"
 
 
 class Material:
+    ObjectFlags = 0
+
     def __init__(self, icon):
-        self.icon = icon
+        self.icon, self.times = icon, 0
 
     def SetTextureParameterValue(self, _name, picture):
         assert not getattr(self, "gone", False), "the game would crash here"
-        self.icon.now = picture
+        self.icon.now, self.times = picture, self.times + 1
 
     def K2_GetTextureParameterValue(self, _name):
         raise AssertionError("crashes the game when that texture has been unloaded")
 
 
 class MapIcon:
+    ObjectFlags = 0
+
     def __init__(self, x):
         self.at, self.SpriteTexture = V(x), "game's own"
         self.StaticMesh = NS(bVisible=True)
@@ -382,6 +388,45 @@ assert mm.tracked_map_icons(viewer) == []
 mm.hide_dlc_offers(viewer, True)
 Weak.destroyed = []
 assert dlc.IconActor().StaticMesh.bVisible, "left alone"
+
+# Still in the game's list, but it's in the middle of destroying it (this crashed the game on 30 December)
+mm.State.repaint_at = 0
+for flags in (0x8000, 0x18000):
+    stale.SpriteMaterial.ObjectFlags = flags
+    mm.colour_tracked_map_icons(viewer, "Main")
+    mm.colour_tracked_map_icons(viewer, None)
+    assert mm.tracked_map_icons(viewer) == [] and mm.material_of(stale) is None
+stale.SpriteMaterial.ObjectFlags, stale.ObjectFlags = 0, 0x8000
+assert mm.material_of(stale) is None
+stale.ObjectFlags, stale.SpriteMaterial.gone, stale.SpriteMaterial.times = 0, False, 0
+
+# It only repaints when something changed, or every few seconds in case the game took the picture back
+mm.State.painted, mm.State.repaint_at = {}, 0
+for _ in range(5):
+    mm.colour_tracked_map_icons(viewer, "Main")
+assert stale.SpriteMaterial.times == 1 and stale.now == "Main tracked"
+viewer.bShowingZoneMap = not viewer.bShowingZoneMap
+mm.colour_tracked_map_icons(viewer, "Main")
+assert stale.SpriteMaterial.times == 2
+stale.now = "game's own"
+clock[0] += mm.REPAINT_SECONDS
+mm.colour_tracked_map_icons(viewer, "Main")
+assert stale.SpriteMaterial.times == 3 and stale.now == "Main tracked"
+viewer.bShowingZoneMap = False
+
+# The marker pictures stay loaded, and one that's being destroyed is loaded again
+keepers, loads = [], []
+u.construct_object = lambda cls, outer, name, flags: keepers.append(NS(ReferencedObjects=[], kind=(cls, flags))) or keepers[-1]
+u.find_class = lambda _n: NS(ClassDefaultObject=NS(
+    ImportFileAsTexture2D=lambda _pc, path: loads.append(path) or NS(ObjectFlags=0)))
+exec(compile(source[source.index("def keep_loaded(") : source.index("def colour(")], "pictures", "exec"), mm.__dict__)
+mm.attempt = lambda _name, function, *args: function(*args)
+first = mm.texture("Main")
+assert mm.texture("Main") is first and len(loads) == 1
+assert keepers[0].kind == ("ObjectReferencer", 0x80) and keepers[0].ReferencedObjects == [first]
+first.ObjectFlags = 0x8000
+assert mm.texture("Main") is not first and len(loads) == 2 and len(keepers) == 1
+mm.attempt = lambda *_a: None
 mm.hide_dlc.value = False
 assert mm.dlc_offer_ids() == set()
 
@@ -392,8 +437,8 @@ for game_moves_it in (True, False):
     mesh = NS(OwningSceneCapture=mini, bVisible=True)
     mesh.SetOwningSceneCapture = lambda c, m=mesh: setattr(m, "OwningSceneCapture", c)
     numbers, added = {"Minimap Active": 1, "Icon Size Scale": 1.8}, []
-    made = NS(StaticMesh=mesh, SpriteMaterial=NS(SetScalarParameterValue=numbers.__setitem__,
-                                                 K2_GetScalarParameterValue=numbers.get),
+    made = NS(StaticMesh=mesh, ObjectFlags=0, SpriteMaterial=NS(
+                  SetScalarParameterValue=numbers.__setitem__, K2_GetScalarParameterValue=numbers.get, ObjectFlags=0),
               K2_GetActorLocation=lambda: NS(X=0.0, Y=0.0, Z=0.0))
 
     def add(actor, moves=game_moves_it, big=big, mini=mini, added=added):
