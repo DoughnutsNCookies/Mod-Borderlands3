@@ -142,8 +142,8 @@ PARTS: dict[str, dict[int, list[str]]] = {
         },
     ),
     # Shotguns
-    # Grip_01 doubles the pellets but takes 2 bullets a shot, which empties it before it can refill itself.
-    "The Butcher": named(HYP_SG, {4: "Foregrip_02", 5: "Grip_02", 7: "Scope_02", 8: NOTHING}),
+    # Grip_01 doubles the pellets but takes 2 bullets a shot, and it only gives itself about 1 back.
+    "The Butcher": named(HYP_SG, {4: "Foregrip_01", 5: "Grip_02", 7: "Scope_02", 8: NOTHING}),
     "Hellwalker": {},  # always the same gun
     "Anarchy": named(
         TED_SG, {3: "Barrel_01_A Barrel_01_B Barrel_01_C", 4: "Grip_01", 5: "Foregrip_04", 6: "Scope_01", 8: NOTHING}
