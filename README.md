@@ -14,7 +14,7 @@ Sean's personal Borderlands 3 mods, for playing the story without the chores. Th
 | **Unlimited Eridium** | Gives you 100,000 Eridium, and tops it back up when you have less than half of that. It stays with your character, even if you turn the mod off. |
 | **Unlimited Keys** | Gives you 999 golden keys and 999 diamond keys, and tops them back up when you have less than half. The game shares keys between all your characters. |
 | **Unlimited Money** | Gives you $100,000,000, and tops it back up when you have less than half of that. It stays with your character, even if you turn the mod off. |
-| **Lucky Slots** | Every spin on a slot machine wins the prize you chose for that machine in the Mods menu. It starts on legendaries. The Claptrap machine can also give only Seein' Dead, Zane's class mod from the Handsome Jackpot DLC, with random or the best rolls. |
+| **Lucky Slots** | Every spin on a slot machine wins the prize you chose for that machine in the Mods menu. It starts on legendaries. The Claptrap machine can also give only Seein' Dead, Zane's class mod from the Handsome Jackpot DLC, with random or the best rolls. Or pick one of 45 weapons, grenades, shields and artifacts (a type, then the item), and every machine gives that, with the best rolls and anointment for Zane. |
 | **DPS Tracker** | Shows your damage per second above the XP bar. After a fight it dims and shows that fight's average. |
 | **Chest Ammo** | Chests and other containers are more likely to have ammo for the weapon you're holding when you open them. |
 

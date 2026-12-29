@@ -33,8 +33,9 @@ r.BoundFunction = r.UObject = r.WrappedStruct = object
 r.WeakPointer = Weak
 b = types.ModuleType("mods_base")
 b.hook = lambda *_a: lambda f: f
-b.build_mod = lambda: None
+b.build_mod = lambda **_kw: None
 b.SpinnerOption = lambda _name, value, choices, *_a, **_kw: NS(value=value, choices=choices)
+b.GroupedOption = lambda name, children: NS(name=name, children=children)
 sys.modules |= {"unrealsdk": u, "unrealsdk.hooks": h, "unrealsdk.unreal": r, "mods_base": b}
 ls = importlib.import_module("lucky_slots")
 FIELDS = [NS(Name="PrizeType_24_D76B"), NS(Name="PrizeItemPool_25_A315")]
@@ -132,6 +133,18 @@ u.construct_object = lambda _cls, _outer, name, template_obj: NS(
 installed = [True]
 
 
+def makers(row):
+    least = lambda: NS(BaseValueConstant=1, DataTableValue=NS(RowName=row))
+    return [NS(GameStageWeight=NS(MinGameStage=least()), ManufacturerData=NS(MinGameStage=least()))]
+
+
+def level(item):
+    maker = item.Manufacturers[0]
+    both = {(x.BaseValueConstant, x.DataTableValue.RowName) for x in (maker.GameStageWeight.MinGameStage, maker.ManufacturerData.MinGameStage)}
+    assert len(both) == 1, "the item and its maker"
+    return both.pop()
+
+
 class Item:
     """Seein' Dead's parts, in the game's order."""
 
@@ -144,7 +157,11 @@ class Item:
         for names in kinds:
             toc.append(NS(StartIndex=len(parts), NumParts=len(names)))
             parts += [NS(PartData=NS(Name=name)) for name in names]
+        self.Manufacturers = makers("Operative")
         self.RuntimePartList = NS(PartTypeTOC=[*toc, NS(StartIndex=-1, NumParts=0)], AllParts=parts)
+        self.PartSetData = NS(ActorPartLists=[
+            NS(bCanSelectMultipleParts=k in (3, 5), MultiplePartSelectionRange=NS(Min={3: 2, 5: 5}.get(k, 0), Max={3: 2, 5: 5}.get(k, 0)))
+            for k in range(len(kinds))])
 
     def __repr__(self):
         return "Seein' Dead"
@@ -160,7 +177,7 @@ class Item:
 
     def layout(self):
         r_ = self.RuntimePartList
-        return [x.PartData.Name for x in r_.AllParts], [(x.StartIndex, x.NumParts) for x in r_.PartTypeTOC]
+        return [x.PartData.Name for x in r_.AllParts], [(x.StartIndex, x.NumParts) for x in r_.PartTypeTOC], level(self)
 
 
 ITEM = Item()
@@ -170,8 +187,69 @@ normal = ITEM.layout()
 def find_object(_cls, path):
     if not installed[0]:
         raise ValueError(path)
-    assert path.endswith(".InvBalD_CM_Operative_DLC1")
-    return ITEM
+    if path.endswith(".InvBalD_CM_Operative_DLC1"):
+        return ITEM
+    return GEAR.setdefault(path, Gear(path))
+
+
+GEAR = {}
+
+
+class Ability:
+    Class = NS(Name="InventoryAbilityAspectData")
+
+    def __init__(self, of):
+        self.of = of
+
+
+class Pickup:
+    def __init__(self, item):
+        self.CachedInventoryBalanceComponent = NS(
+            InventoryBalanceData=item, InventoryData="gun", ManufacturerData="maker", GameStage=19, PartList=["body", "grip"],
+            GenericPartList=[], AbilityAspects=["own"], UIStats="card")
+
+
+class Gear:
+    """One of the items to pick: the parts its rolls ask for among others, in no useful order."""
+
+    def __init__(self, path):
+        self.path, self.Name = path, path.rsplit(".", 1)[1]
+        assert path.startswith("/Game/") and path.rsplit("/", 1)[1].count(".") == 1
+        name, brand = next(
+            (n, br) for items in ls.ITEMS.values() for n, p in items.items() for br in ls.BRANDS
+            if path.startswith(p.format(br) + "."))
+        self.rolls = {k: [x.format(brand) for x in v] for k, v in ls.PARTS[name].items()}
+        toc, parts, lists = [], [], []
+        for kind in range(16):
+            wanted = self.rolls.get(kind, [])
+            names = ["None", "Other_A", *reversed(wanted), "Other_B", "None"] if wanted else ["Fixed"]
+            toc.append(NS(StartIndex=len(parts), NumParts=len(names)))
+            parts += [NS(PartData=None if x == "None" else NS(Name=x)) for x in names]
+            many = len(wanted) > 1
+            lists.append(NS(bCanSelectMultipleParts=many, MultiplePartSelectionRange=NS(Min=1 if many else 0, Max=3 if many else 0)))
+        self.RuntimePartList, self.PartSetData = NS(PartTypeTOC=toc, AllParts=parts), NS(ActorPartLists=lists)
+        self.Manufacturers = makers("Artifacts")
+        self.anointment = ls.ANOINTMENTS.get(name, ls.SNTNL_CRYO)
+        extras = [] if name in ls.ITEMS["Artifact"] or name == "Ghast Call" else [None, "GPart_Beast", self.anointment, "GPart_Siren"]
+        self.RuntimeGenericPartList = NS(PartList=[
+            NS(PartData=NS(Name=x, AspectList=[None, NS(Class=NS(Name="Other")), Ability(x)]) if x else None) for x in extras])
+
+    def roll(self):
+        r_, picked = self.RuntimePartList, {}
+        for k in self.rolls:
+            t_, limits = r_.PartTypeTOC[k], self.PartSetData.ActorPartLists[k]
+            count = 1
+            if limits.bCanSelectMultipleParts:
+                count = random.randint(limits.MultiplePartSelectionRange.Min, limits.MultiplePartSelectionRange.Max)
+            some = random.sample(r_.AllParts[t_.StartIndex : t_.StartIndex + t_.NumParts], count)
+            picked[k] = sorted(x.PartData.Name if x.PartData else "None" for x in some)
+        return picked
+
+    def layout(self):
+        r_ = self.RuntimePartList
+        return ([x.PartData and x.PartData.Name for x in r_.AllParts], [(x.StartIndex, x.NumParts) for x in r_.PartTypeTOC],
+                [(x.MultiplePartSelectionRange.Min, x.MultiplePartSelectionRange.Max) for x in self.PartSetData.ActorPartLists],
+                level(self))
 
 
 u.find_object = find_object
@@ -225,13 +303,61 @@ for undo in (lambda: spin(ls.SEEIN_DEAD), lambda: spin(ls.NORMAL_LUCK), ls.on_di
     spin(ls.BEST_SEEIN_DEAD)
     assert ITEM.layout() != normal
     undo()
-    assert ITEM.layout() == normal, "random again"
+    assert ITEM.layout()[:2] == normal[:2], "random again"
+assert ITEM.layout() == normal
 assert len({tuple(ITEM.roll()) for _ in range(50)}) > 10
 # A part that isn't in the game: nothing half changed, and still Seein' Dead
 saved, ls.ROLLS[ls.BEST_SEEIN_DEAD] = ls.ROLLS[ls.BEST_SEEIN_DEAD], {4: ["ClassMod_Part_Stat_Secondary_FireRate"], 5: ["Gone"]}
 spin(ls.BEST_SEEIN_DEAD)
-assert ITEM.layout() == normal and inside() == [ITEM]
+assert ITEM.layout()[:2] == normal[:2] and inside() == [ITEM]
 ls.ROLLS[ls.BEST_SEEIN_DEAD] = saved
+
+# One item from every machine: each of the 45, always with its best rolls, and random again afterwards
+assert sum(map(len, ls.ITEMS.values())) == 45 == len(ls.PARTS) and ls.item_type.value == ls.OFF
+assert set(ls.PARTS) == {name for items in ls.ITEMS.values() for name in items} >= set(ls.ANOINTMENTS)
+for kind, items in ls.ITEMS.items():
+    assert ls.picked_items[kind].choices == list(items) and len(items) == 5
+    ls.item_type.value = kind
+    for name in items:
+        ls.picked_items[kind].value = name
+        for brand in ls.BRANDS if name == ls.COMPANY_MAN else ["Any brand"]:
+            ls.company_man_brand.value = brand
+            spin("Cash")  # whatever the machine itself is set to
+            (got,) = inside()
+            assert claptrap.reels == [box.Name] and (brand not in ls.BRANDS or got.path.endswith(f"_{brand}"))
+            before = Gear(got.path).layout()
+            assert level(got) == (0, "None") and level(Gear(got.path)) == (1, "Artifacts"), "at any level"
+            for _ in range(10):
+                picked = got.roll()
+                assert picked == {k: sorted(v) for k, v in got.rolls.items()}, (name, picked)
+            assert "{" not in got.path + "".join(sum(got.rolls.values(), []))
+            # It lands in the tray: anointed, unless there's no such thing for it
+            prize, other = Pickup(got), Pickup(ITEM)
+            ls.on_prize_lands(None, NS(Pickup=other), None, None)
+            for _ in range(2):  # and never twice
+                ls.on_prize_lands(None, NS(Pickup=prize), None, None)
+            can = [got.anointment] if got.RuntimeGenericPartList.PartList else []
+            state = prize.CachedInventoryBalanceComponent
+            assert [x.Name for x in state.GenericPartList] == can == [x.of for x in state.AbilityAspects[1:]], name
+            assert state.UIStats == "card", "writing to the card crashes the game"
+            assert not other.CachedInventoryBalanceComponent.GenericPartList
+            ls.put_back()
+            assert got.layout() == before, name
+            late = Pickup(got)
+            ls.on_prize_lands(None, NS(Pickup=late), None, None)
+            assert not late.CachedInventoryBalanceComponent.GenericPartList, "only this machine's prize"
+ls.company_man_brand.value = ls.ANY_BRAND
+ls.picked_items["Artifact"].value = ls.COMPANY_MAN
+seen = set()
+for _ in range(60):
+    spin("Cash")
+    seen.add(inside()[0].path)
+assert len(seen) == 9, "any brand"
+ls.item_type.value = ls.OFF
+spin("Cash")
+assert claptrap.reels == ["Cash3"] and all(g.layout() == Gear(g.path).layout() for g in GEAR.values())
+assert box.DefaultLoot[0].ItemAttachments[0].ItemPool is shared and not errors
+
 installed[0] = False  # no DLC
 spin(ls.SEEIN_DEAD)
 assert inside() == list(people) and claptrap.reels == [box.Name], "still a legendary class mod"

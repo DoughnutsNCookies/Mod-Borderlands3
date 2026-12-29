@@ -2,22 +2,30 @@
 
 When you play a slot machine, it draws one prize from its table and then spins the reels to match.
 This has it draw again, before the reels start, until it's the prize you chose for that machine in
-the Mods menu. The machine still does everything else itself, so the reels, the price and the loot
+the Mods menu. You can also pick one weapon, grenade, shield or artifact, which every machine then
+gives instead, with the best rolls it can have. The machine still does everything else itself, so the reels, the price and the loot
 are the game's own.
 """
 
 from __future__ import annotations
 
+import random
 import time
-from typing import Any
+from typing import Any, NamedTuple
 
 import unrealsdk
-from mods_base import SpinnerOption, build_mod, hook
+from mods_base import GroupedOption, SpinnerOption, build_mod, hook
 from unrealsdk import logging
 from unrealsdk.hooks import Block, Type
 from unrealsdk.unreal import BoundFunction, UObject, WeakPointer, WrappedStruct
 
+from .rolls import ANOINTMENTS, NOTHING, PARTS, SNTNL_CRYO
+
 MACHINE = "/Game/InteractiveObjects/SlotMachine/_Shared/_Design/BPIO_SlotMachine.BPIO_SlotMachine_C"
+
+PRIZE_LANDS = (
+    "BndEvt__OakLootable_K2Node_ComponentBoundEvent_0_PickupAttachedDelegate__DelegateSignature_BPIO_SlotMachine"
+)
 
 NORMAL_LUCK = "Normal luck"
 SEEIN_DEAD = "Seein' Dead (Zane)"
@@ -77,11 +85,112 @@ ROLLS: dict[str, dict[int, list[str]]] = {
 }
 OUR_LIST = "LuckySlots_OneItem"
 
+# The items you can pick, best first, and where the game keeps them. Some have another name there.
+BASE, DLC = "/Game/Gear", "/Game/PatchDLC"
+GUNS, SHARED = f"{BASE}/Weapons", "_Shared/_Design/_Unique"
+MAYHEM = f"{DLC}/Mayhem2/Gear/Weapon/_Shared/_Unique"
+GRENADES = f"{BASE}/GrenadeMods/_Design/_Unique"
+COMPANY_MAN = "The Company Man"
+ITEMS: dict[str, dict[str, str]] = {
+    "Sniper rifle": {
+        "Complex Root": f"{DLC}/Geranium/Gear/Weapon/_Unique/ImaginaryNumber/Balance/Balance_MAL_SR_ImaginaryNumber",
+        "Skullmasher": f"{DLC}/Hibiscus/Gear/Weapon/_Unique/Skullmasher/Balance/Balance_SR_JAK_Skullmasher",
+        "Sand Hawk": f"{MAYHEM}/SandHawk/Balance/Balance_SR_DAL_SandHawk",
+        "Boogeyman": f"{DLC}/Ixora/Gear/Weapons/_Unique/Boogeyman/Balance/Balance_VLA_SR_Boogeyman",
+        "Lyuda": f"{GUNS}/SniperRifles/Vladof/{SHARED}/Lyuda/Balance/Balance_VLA_SR_Lyuda",
+    },
+    "Pistol": {
+        "Free Radical": f"{DLC}/Ixora2/Gear/Weapons/_Unique/Deatomizer/Balance/Balance_PS_MAL_Deatomizer",
+        "Light Show": f"{DLC}/Geranium/Gear/Weapon/_Unique/Lasocannon/Balance/Balance_PS_VLA_Lasocannon",
+        "Unkempt Harold": f"{DLC}/Geranium/Gear/Weapon/_Unique/UnkemptHarold/Balance/Balance_PS_TOR_UnkemptHarold",
+        "Tizzy": f"{DLC}/Ixora/Gear/Weapons/_Unique/Tizzy/Balance/Balance_PS_COV_Tizzy",
+        "Beacon": f"{DLC}/Geranium/Gear/Weapon/_Unique/Decoupler/Balance/Balance_PS_MAL_Decoupler",
+    },
+    "Shotgun": {
+        "The Butcher": f"{GUNS}/Shotguns/Hyperion/{SHARED}/TheButcher/Balance/Balance_SG_HYP_TheButcher",
+        "Hellwalker": f"{GUNS}/Shotguns/Jakobs/{SHARED}/_Legendary/Hellwalker/Balance/Balance_SG_JAK_Hellwalker",
+        "Anarchy": f"{DLC}/Hibiscus/Gear/Weapon/_Unique/Anarchy/Balance/Balance_SG_TED_Anarchy",
+        "Heart Breaker": f"{DLC}/Dandelion/Gear/Weapon/_Unique/HeartBreaker/Balance/Balance_SG_HYP_HeartBreaker",
+        "Convergence": f"{DLC}/Alisma/Gear/Weapon/_Unique/Convergence/Balance/Balance_SG_HYP_Convergence",
+    },
+    "Assault rifle": {
+        "Monarch": f"{MAYHEM}/Monarch/Balance/Balance_AR_VLA_Monarch",
+        "Soulrender": f"{DLC}/Hibiscus/Gear/Weapon/_Unique/Soulrender/Balance/Balance_DAL_AR_Soulrender",
+        "Blade Fury": f"{DLC}/VaultCard3/Gear/Weapons/Unique/BladeFury/Balance/Balance_AR_JAK_BladeFury",
+        "O.P.Q. System": f"{DLC}/Event2/Gear/Weapon/_Unique/OPQ/Balance/Balance_ATL_AR_OPQ",
+        "Rowan's Call": f"{GUNS}/AssaultRifles/Jakobs/{SHARED}/RowansCall/Balance/Balance_AR_JAK_RowansCall",
+    },
+    "SMG": {
+        "Plasma Coil": f"{DLC}/Ixora/Gear/Weapons/_Unique/PlasmaCoil/Balance/Balance_SM_MAL_PlasmaCoil",
+        "Flipper": f"{DLC}/Geranium/Gear/Weapon/_Unique/Flipper/Balance/Balance_SM_MAL_Flipper",
+        "Needle Gun": f"{DLC}/Event2/Gear/Weapon/_Unique/NeedleGun/Balance/Balance_SM_TED_NeedleGun",
+        "D.N.A.": f"{MAYHEM}/DNA/Balance/Balance_SM_MAL_DNA",
+        "Blood-Starved Beast": f"{DLC}/Alisma/Gear/Weapon/_Unique/AshenBeast/Balance/Balance_SM_DAL_ETech_AshenBeast",
+    },
+    "Rocket launcher": {
+        "Backburner": f"{MAYHEM}/Backburner/Balance/Balance_HW_VLA_ETech_BackBurner",
+        "Kickcharger": f"{DLC}/Ixora/Gear/Weapons/_Unique/Kickcharger/Balance/Balance_HW_VLA_ETech_Kickcharger",
+        "Plaguebearer": f"{MAYHEM}/Plague/Balance/Balance_HW_TOR_Plague",
+        "Hive": f"{GUNS}/HeavyWeapons/Torgue/{SHARED}/Hive/Balance/Balance_HW_TOR_Hive",
+        "Yellowcake": f"{DLC}/Event2/Gear/Weapon/_Unique/YellowCake/Balance/Balance_HW_COV_ETech_YellowCake",
+    },
+    "Grenade": {
+        "It's Piss": f"{GRENADES}/Piss/Balance/InvBalD_GM_Piss",
+        "Hex": f"{GRENADES}/Seeker/Balance/InvBalD_GM_Seeker",
+        "Hunter-Seeker": f"{GRENADES}/HunterSeeker/Balance/InvBalD_GM_HunterSeeker",
+        "Fish Slap": f"{DLC}/Event2/Gear/GrenadeMods/FishSlap/Balance/InvBalD_GM_FishSlap",
+        "Ghast Call": f"{DLC}/BloodyHarvest/Gear/GrenadeMods/_Design/_Unique/FontOfDarkness/Balance/InvBalD_GM_TOR_FontOfDarkness",
+    },
+    "Shield": {
+        "Re-Volter": f"{DLC}/Ixora2/Gear/Shields/_Unique/Re-Volter/Balance/InvBalD_Shield_Revolter",
+        "Old God": f"{DLC}/Hibiscus/Gear/Shields/_Unique/OldGod/Balance/InvBalD_Shield_OldGod",
+        "Infernal Wish": f"{DLC}/Ixora/Gear/Shields/_Unique/InfernalWish/Balance/InvBalD_Shield_InfernalWish",
+        "Stop-Gap": f"{BASE}/Shields/_Design/_Uniques/StopGap/Balance/InvBalD_Shield_LGD_StopGap",
+        "Super Soldier": f"{DLC}/VaultCard/Gear/Shields/Unique/SuperSoldier/Balance/InvBalD_Shield_SuperSoldier",
+    },
+    "Artifact": {
+        COMPANY_MAN: f"{DLC}/Ixora2/Gear/Artifacts/_Unique/CompanyMan/{{0}}/Balance/InvBalD_Artifact_CompanyMan_{{0}}",
+        "The Pearl of Ineffable Knowledge": f"{DLC}/Hibiscus/Gear/Artifacts/_Design/_Unique/PUK/Balance/InvBalD_Artifact_PUK",
+        "Toboggan": f"{DLC}/Ixora/Gear/Artifacts/_Design/_Unique/Toboggan/Balance/InvBalD_Artifact_Toboggan",
+        "Victory Rush": f"{DLC}/Raid1/Gear/Artifacts/VictoryRush/InvBalD_Artifact_VictoryRush",
+        "Shlooter": f"{DLC}/VaultCard2/Gear/Artifacts/Unique/Shlooter/Balance/InvBalD_Artifact_Shlooter",
+    },
+}
+BRANDS = ["Atlas", "CoV", "Dahl", "Hyperion", "Jakobs", "Maliwan", "Tediore", "Torgue", "Vladof"]
+ANY_BRAND = "Any brand"
+OFF = "Off"
+
 
 def choose(name: str, table: str, about: str) -> SpinnerOption:
     choices = [*PRIZES[table], NORMAL_LUCK]
     return SpinnerOption(name, choices[0], choices, True, description=about)
 
+
+item_type = SpinnerOption(
+    "Item type",
+    OFF,
+    [OFF, *ITEMS],
+    True,
+    description="Pick a type and every slot machine gives the item chosen for that type below, on every"
+    " spin, with the best rolls for Zane. Off gives each machine's own prize instead.",
+)
+picked_items = {
+    kind: SpinnerOption(
+        kind,
+        next(iter(items)),
+        list(items),
+        True,
+        description=f'The one to win when "Item type" is {kind}. Some need a DLC.',
+    )
+    for kind, items in ITEMS.items()
+}
+company_man_brand = SpinnerOption(
+    "Company Man brand",
+    ANY_BRAND,
+    [ANY_BRAND, *BRANDS],
+    True,
+    description="The Company Man artifact boosts the guns of one brand. This is which one.",
+)
 
 claptrap = choose(
     "Claptrap machine",
@@ -115,6 +224,16 @@ class State:
     rolled: WeakPointer = WeakPointer()
     swaps: list[tuple[int, int]] = []
     counts: dict[int, int] = {}
+    ranges: dict[int, tuple[int, int]] = {}  # how many of a kind it can have
+    minimums: list[tuple[float, str]] = []  # the levels it and its makers start at
+    anointment: str | None = None
+
+
+class Wanted(NamedTuple):
+    prize: str  # part of its name in the machine's table
+    item: str | None = None  # one exact item, by where the game keeps it
+    parts: dict[int, list[str]] = {}
+    anointment: str | None = None
 
 
 def read_prize(machine: UObject) -> dict[str, Any]:
@@ -123,18 +242,41 @@ def read_prize(machine: UObject) -> dict[str, Any]:
     return {p.Name.split("_")[0]: getattr(prize, p.Name) for p in prize._type._properties()}
 
 
-def wanted_prize(machine: UObject) -> tuple[str | None, str | None]:
-    """Part of the name of the prize to win, and the choice if it's one exact item. None leaves it to
-    luck."""
+def picked_item() -> Wanted | None:
+    """The item picked for every machine, if there is one."""
+    items = ITEMS.get(item_type.value)
+    if items is None:
+        return None
+    name = picked_items[item_type.value].value
+    path, parts = items[name], PARTS[name]
+    if name == COMPANY_MAN:
+        brand = company_man_brand.value
+        brand = brand if brand in BRANDS else random.choice(BRANDS)
+        path = path.format(brand)
+        parts = {kind: [part.format(brand) for part in names] for kind, names in parts.items()}
+    path = f"{path}.{path.rsplit('/', 1)[1]}"
+    return Wanted(ANY_OTHER, path, parts, ANOINTMENTS.get(name, SNTNL_CRYO))
+
+
+def wanted_prize(machine: UObject) -> Wanted | None:
+    """None leaves it to luck."""
+    if (picked := picked_item()) is not None:
+        return picked
     table = machine.SlotMachinePrizes.Name if machine.SlotMachinePrizes else ""
     for name, option in CHOICES.items():
         if name.lower() in table.lower() or name == "HiJinx" and "hijinx" in machine.Class.Name.lower():
-            return PRIZES[name].get(option.value), option.value if option.value in EXACT_ITEMS else None
-    return ANY_OTHER, None
+            prize, choice = PRIZES[name].get(option.value), option.value
+            return prize and Wanted(prize, EXACT_ITEMS.get(choice), ROLLS.get(choice, {}))
+    return Wanted(ANY_OTHER)
+
+
+def part_name(entry: Any) -> str:
+    return entry.PartData.Name if entry.PartData is not None else NOTHING
 
 
 def swap(parts: Any, a: int, b: int) -> None:
-    parts[a].PartData, parts[b].PartData = parts[b].PartData, parts[a].PartData
+    if a != b:
+        parts[a].PartData, parts[b].PartData = parts[b].PartData, parts[a].PartData
 
 
 def pick_parts(item: UObject, rolls: dict[int, list[str]]) -> None:
@@ -144,7 +286,7 @@ def pick_parts(item: UObject, rolls: dict[int, list[str]]) -> None:
     places = {}
     for kind, names in rolls.items():
         start, count = kinds[kind].StartIndex, kinds[kind].NumParts
-        order = [parts[i].PartData.Name for i in range(start, start + count)]
+        order = [part_name(parts[i]) for i in range(start, start + count)]
         for front, name in enumerate(names):
             if name not in order[front:]:
                 logging.warning(f"[Lucky Slots] no {name} in your game, so this one is random")
@@ -152,24 +294,72 @@ def pick_parts(item: UObject, rolls: dict[int, list[str]]) -> None:
             found = order.index(name, front)
             order[front], order[found] = order[found], order[front]
             places.setdefault(kind, []).append((start + front, start + found))
-    State.rolled, State.swaps, State.counts = WeakPointer(item), [], {}
     for kind, moves in places.items():
         for a, b in moves:
             swap(parts, a, b)
             State.swaps.append((a, b))
         State.counts[kind] = kinds[kind].NumParts
         kinds[kind].NumParts = len(moves)
+        how_many = item.PartSetData.ActorPartLists[kind]
+        if how_many.bCanSelectMultipleParts:  # all of them, not two or three
+            limits = how_many.MultiplePartSelectionRange
+            State.ranges[kind] = (limits.Min, limits.Max)
+            limits.Min = limits.Max = len(moves)
+
+
+def minimum_levels(item: UObject) -> list[Any]:
+    found = []
+    for maker in item.Manufacturers:
+        found.append(maker.GameStageWeight.MinGameStage)
+        if maker.ManufacturerData is not None:
+            found.append(maker.ManufacturerData.MinGameStage)
+    return found
+
+
+def lift_minimum_level(item: UObject) -> None:
+    """Some items can't drop below a level, such as artifacts before 27, and the prize would be nothing."""
+    for least in minimum_levels(item):
+        State.minimums.append((least.BaseValueConstant, least.DataTableValue.RowName))
+        # Without a row it uses the number.
+        least.BaseValueConstant, least.DataTableValue.RowName = 0, "None"
 
 
 def put_parts_back() -> None:
-    item, swaps, counts = State.rolled(), State.swaps, State.counts
-    State.rolled, State.swaps, State.counts = WeakPointer(), [], {}
+    item, swaps, counts, ranges = State.rolled(), State.swaps, State.counts, State.ranges
+    minimums = State.minimums
+    State.rolled, State.swaps, State.counts, State.ranges = WeakPointer(), [], {}, {}
+    State.minimums, State.anointment = [], None
     if item is None:
         return
+    for least, (constant, row) in reversed(list(zip(minimum_levels(item), minimums, strict=False))):
+        least.BaseValueConstant, least.DataTableValue.RowName = constant, row
     for a, b in reversed(swaps):
         swap(item.RuntimePartList.AllParts, a, b)
     for kind, count in counts.items():
         item.RuntimePartList.PartTypeTOC[kind].NumParts = count
+    for kind, (least, most) in ranges.items():
+        limits = item.PartSetData.ActorPartLists[kind].MultiplePartSelectionRange
+        limits.Min, limits.Max = least, most
+
+
+def anoint(pickup: UObject) -> None:
+    """Prizes never have an anointment of their own, so this adds it, and what it does, to the item.
+
+    The item's card is left alone: it only shows the anointment from the next time the game is started,
+    when it makes the item again. Writing to the card (UIStats) from here crashes the game, because it
+    has lists inside lists."""
+    state, item = pickup.CachedInventoryBalanceComponent, State.rolled()
+    if State.anointment is None or state is None or item is None or state.InventoryBalanceData != item:
+        return
+    parts = (entry.PartData for entry in item.RuntimeGenericPartList.PartList)
+    part = next((p for p in parts if p is not None and p.Name == State.anointment), None)
+    if part is None or len(state.GenericPartList) > 0:  # artifacts don't have any
+        return
+    for aspect in part.AspectList:
+        if aspect is not None and aspect.Class.Name == "InventoryAbilityAspectData":
+            state.AbilityAspects.append(aspect)
+    state.GenericPartList.append(part)
+    logging.info(f"[Lucky Slots] {item.Name} with {part.Name}")
 
 
 def put_back() -> None:
@@ -185,11 +375,11 @@ def put_back() -> None:
                 part.ItemPool = part.ItemPool.BalancedItems[1].ItemPoolData
 
 
-def fill(box: UObject, choice: str) -> None:
+def fill(box: UObject, wanted: Wanted) -> None:
     """Makes this item the only thing in the box. The list that was in it is used by other loot in the
     game, so this puts a changed copy in the box instead."""
     try:
-        item = unrealsdk.find_object("InventoryBalanceData", EXACT_ITEMS[choice])
+        item = unrealsdk.find_object("InventoryBalanceData", wanted.item)
     except ValueError:
         logging.warning("[Lucky Slots] that item isn't in your game, so this is a normal prize")
         return
@@ -211,8 +401,9 @@ def fill(box: UObject, choice: str) -> None:
             second.ItemPoolData = own  # never picked, but the game won't unload it
             part.ItemPool = ours
             State.filled = WeakPointer(box)
-    if choice in ROLLS:
-        pick_parts(item, ROLLS[choice])
+    State.rolled, State.anointment = WeakPointer(item), wanted.anointment
+    lift_minimum_level(item)
+    pick_parts(item, wanted.parts)
 
 
 def is_wanted(prize: dict[str, Any], wanted: str) -> bool:
@@ -223,7 +414,7 @@ def is_wanted(prize: dict[str, Any], wanted: str) -> bool:
     return pool.Name.endswith(wanted)
 
 
-def draw(machine: UObject, wanted: str, exact: str | None = None) -> None:
+def draw(machine: UObject, wanted: Wanted) -> None:
     started = time.perf_counter()
     draws = 0
     State.drawing, State.reels_wanted = True, False
@@ -232,7 +423,7 @@ def draw(machine: UObject, wanted: str, exact: str | None = None) -> None:
             machine.Play_GetResults()
             draws += 1
             prize = read_prize(machine)
-            if is_wanted(prize, wanted):
+            if is_wanted(prize, wanted.prize):
                 break
             if draws >= MOST_DRAWS or time.perf_counter() - started > MOST_SECONDS:
                 # Such as a mission's own table. Any loot is better than nothing or a grenade.
@@ -241,11 +432,12 @@ def draw(machine: UObject, wanted: str, exact: str | None = None) -> None:
     finally:
         State.drawing = False
     pool = prize["PrizeItemPool"]
-    if exact is not None and is_wanted(prize, wanted):
-        fill(pool, exact)
+    if wanted.item is not None and is_wanted(prize, wanted.prize):
+        fill(pool, wanted)
     if State.reels_wanted:
         machine.OnRep_Prize()
-    logging.info(f"[Lucky Slots] {pool.Name if pool else 'nothing'} after {draws} draws")
+    what = wanted.item.rsplit(".", 1)[1] if wanted.item is not None else "its own loot"
+    logging.info(f"[Lucky Slots] {pool.Name if pool else 'nothing'} after {draws} draws, for {what}")
 
 
 @hook(f"{MACHINE}:Play_GetResults", Type.PRE)
@@ -256,10 +448,10 @@ def on_draw(
         return None
     try:
         put_back()
-        wanted, exact = wanted_prize(obj)
+        wanted = wanted_prize(obj)
         if wanted is None:
             return None
-        draw(obj, wanted, exact)
+        draw(obj, wanted)
     except Exception as ex:  # noqa: BLE001
         # Let the machine draw a normal prize.
         logging.error(f"[Lucky Slots] couldn't pick a prize: {ex!r}")
@@ -278,6 +470,15 @@ def on_reels_start(
     return Block
 
 
+@hook(f"{MACHINE}:{PRIZE_LANDS}", Type.PRE)
+def on_prize_lands(_obj: UObject, args: WrappedStruct, _ret: Any, _func: BoundFunction) -> None:
+    try:
+        if args.Pickup is not None:
+            anoint(args.Pickup)
+    except Exception as ex:  # noqa: BLE001
+        logging.error(f"[Lucky Slots] couldn't add the anointment: {ex!r}")
+
+
 @hook("/Script/Engine.PlayerController:ServerNotifyLoadedWorld", Type.POST)
 def on_map_loaded(_obj: UObject, _args: WrappedStruct, _ret: Any, _func: BoundFunction) -> None:
     # Loot from anywhere else is as random as always.
@@ -288,4 +489,10 @@ def on_disable() -> None:
     put_back()
 
 
-build_mod()
+# The machines' own switchers aren't in a group, so that the choices saved before there was one still load.
+build_mod(
+    options=[
+        *CHOICES.values(),
+        GroupedOption("One item from every machine", [item_type, *picked_items.values(), company_man_brand]),
+    ]
+)
