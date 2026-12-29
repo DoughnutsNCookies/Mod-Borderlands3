@@ -417,9 +417,12 @@ def is_wanted(prize: dict[str, Any], wanted: str) -> bool:
 def draw(machine: UObject, wanted: Wanted) -> None:
     started = time.perf_counter()
     draws = 0
+    level = machine.BalanceState.GameStage
     State.drawing, State.reels_wanted = True, False
     try:
         while True:
+            # A prize with a minimum level, such as an artifact, raises the machine to it for good.
+            machine.BalanceState.GameStage = level
             machine.Play_GetResults()
             draws += 1
             prize = read_prize(machine)
@@ -434,10 +437,14 @@ def draw(machine: UObject, wanted: Wanted) -> None:
     pool = prize["PrizeItemPool"]
     if wanted.item is not None and is_wanted(prize, wanted.prize):
         fill(pool, wanted)
+        machine.BalanceState.GameStage = level  # the box's own minimum doesn't matter either
     if State.reels_wanted:
         machine.OnRep_Prize()
     what = wanted.item.rsplit(".", 1)[1] if wanted.item is not None else "its own loot"
-    logging.info(f"[Lucky Slots] {pool.Name if pool else 'nothing'} after {draws} draws, for {what}")
+    logging.info(
+        f"[Lucky Slots] {pool.Name if pool else 'nothing'} after {draws} draws, for {what},"
+        f" level {machine.BalanceState.GameStage}"
+    )
 
 
 @hook(f"{MACHINE}:Play_GetResults", Type.PRE)

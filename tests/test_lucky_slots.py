@@ -49,6 +49,7 @@ class Machine:
 
     def __init__(self, table, name="Table_SlotMachinePrizes_VaultLine"):
         self.table, self.reels, self.Prize = table, [], None
+        self.BalanceState = NS(GameStage=19)
         self.SlotMachinePrizes, self.Class = NS(Name=name), NS(Name="BPIO_SlotMachine_C")
 
     def Play_GetResults(self):
@@ -57,6 +58,8 @@ class Machine:
         _, kind, pool = random.choices(self.table, [row[0] for row in self.table])[0]
         self.Prize = NS(_type=NS(_properties=lambda: FIELDS), PrizeType_24_D76B=kind,
                         PrizeItemPool_25_A315=NS(Name=pool) if pool else None)
+        if pool and "Artifact" in pool:  # as the real one: it only ever goes up
+            self.BalanceState.GameStage = max(self.BalanceState.GameStage, 27)
         self.OnRep_Prize()
 
     def OnRep_Prize(self):
@@ -72,6 +75,7 @@ for _ in range(300):
 assert len(machine.reels) == 300, "the reels start exactly once per play"
 assert all("Legendary" in name for name in machine.reels)
 assert len(set(machine.reels)) == 3, "every kind of legendary still comes up"
+assert machine.BalanceState.GameStage == 19, "the prizes it passed over don't change the level"
 
 # Choosing a prize for this machine
 for choice, ending in (("Legendary gun", "VaultLine_Gun_Legendary"), ("Artifact", "Artifact"), ("Legendary shield", "Shield_Legendary")):
@@ -79,8 +83,13 @@ for choice, ending in (("Legendary gun", "VaultLine_Gun_Legendary"), ("Artifact"
     ls.vault_line.value = choice
     machine.reels.clear()
     for _ in range(30):
+        machine.BalanceState.GameStage = 19  # the real one does this when you play it
         machine.Play_GetResults()
     assert len(machine.reels) == 30 and all(name.endswith(ending) for name in machine.reels), choice
+assert machine.BalanceState.GameStage == 19
+ls.vault_line.value = "Artifact"
+machine.Play_GetResults()
+assert machine.BalanceState.GameStage == 27, "an artifact still has the game's own minimum"
 ls.vault_line.value = ls.NORMAL_LUCK
 machine.reels.clear()
 for _ in range(400):
