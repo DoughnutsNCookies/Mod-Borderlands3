@@ -1,6 +1,6 @@
 [project]
 name = "lucky_slots"
-version = "0.5.1"
+version = "0.5.2"
 authors = [{ name = "Sean" }]
 description = "Every spin on a slot machine wins the prize you chose for it: a legendary, to begin with."
 

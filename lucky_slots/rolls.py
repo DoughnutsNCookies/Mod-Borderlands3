@@ -1,7 +1,7 @@
 """The best rolls for each item you can pick, for Zane with SNTNL.
 
 Each item has the parts to leave in the draw, by the number the game gives that kind of part. Kinds
-that make no real difference, such as most sights, are left to chance. How these were chosen, from the
+that make no real difference are left to chance. How these were chosen, from the
 game's own numbers:
 
 - Parts that add shots or pellets first (they cost more ammo), then damage, critical damage for guns
@@ -9,6 +9,7 @@ game's own numbers:
 - No element where a gun can go without: an element takes 15 to 25% off its damage, and the anointment
   adds cryo on top anyway. Otherwise cryo, which loses the least, with shock for shields where a gun
   has two.
+- The sight whose zoom is closest to 2x, or 6x on a sniper rifle, as Sean likes them.
 - Anointments are the ones Zane players agree on. Guns: 100% bonus cryo damage while SNTNL is out.
   Grenades: 25% more of all damage after a throw. Shields: whatever they do when they break or fill,
   each time an action skill starts.
@@ -38,9 +39,9 @@ GRENADE, SHIELD, STAT = "GM_Part_", "Part_Shield_Aug_", "Artifact_Part_Stats_"
 
 VLA_LAUNCHER = named(
     VLA_HW,
-    {1: "Body_A Body_B Body_C", 4: "Grip_03", 5: "Tail_03", 6: "Shoulder_02", 9: "Mag_03", 10: "Elemental_Cryo"},
+    {1: "Body_A Body_B Body_C", 4: "Grip_03", 5: "Tail_03", 6: "Shoulder_02", 7: "Scope_02", 9: "Mag_03", 10: "Elemental_Cryo"},
 )
-MAL_SMG = named(MAL_SM, {1: "Body_A Body_B Body_C", 6: "Grip_01", 8: "Stock_03"})
+MAL_SMG = named(MAL_SM, {1: "Body_A Body_B Body_C", 4: "Scope_02", 6: "Grip_01", 8: "Stock_03"})
 
 PARTS: dict[str, dict[int, list[str]]] = {
     # Sniper rifles
@@ -83,15 +84,15 @@ PARTS: dict[str, dict[int, list[str]]] = {
             13: "Ele_Cryo",
         },
     ),
-    "Boogeyman": named(VLA_SR, {4: "Grip_05", 5: "Foregrip_03", 6: "Mag_02", 12: "Elemental_Cryo"}),
+    "Boogeyman": named(VLA_SR, {4: "Grip_05", 5: "Foregrip_03", 6: "Mag_02", 7: "Scope_01", 12: "Elemental_Cryo"}),
     "Lyuda": named(
         VLA_SR,
         {
             4: "Grip_05",
             5: "Foregrip_03",
             6: "Mag_02",
-            7: "Scope_02",
-            8: "Scope_02_A Scope_02_B",
+            7: "Scope_01",  # the second one has 5% more damage, but only 4.8x
+            8: "Scope_01_A Scope_01_B",
             12: NOTHING,
         },
     ),
@@ -105,6 +106,7 @@ PARTS: dict[str, dict[int, list[str]]] = {
             5: "Hammer_05",
             6: "Mag_03",
             7: "Mag_03_A",
+            8: "Scope_03",
         },
     ),
     "Light Show": named(
@@ -117,11 +119,12 @@ PARTS: dict[str, dict[int, list[str]]] = {
             7: "Grip_02",
             8: "GripMod_A",
             9: "Rail_02",
+            10: "Scope_03",
             14: NOTHING,
         },
     ),
     "Unkempt Harold": named(
-        TOR_PS, {1: "Body_A Body_B Body_C Body_D", 4: "Grip_02", 5: "Stock_01", 6: "Hammer_03", 9: NOTHING}
+        TOR_PS, {1: "Body_A Body_B Body_C Body_D", 4: "Grip_02", 5: "Stock_01", 6: "Hammer_03", 8: "Scope_01", 9: NOTHING}
     ),
     "Tizzy": named(COV_PS, {6: "Grip_02", 7: "Stock_02_Tizzy", 9: "Ele_Cryo"}),
     "Beacon": named(
@@ -133,15 +136,16 @@ PARTS: dict[str, dict[int, list[str]]] = {
             5: "Hammer_05",
             6: "Mag_03",
             7: "Mag_03_A",
+            8: "Scope_03",
             9: "Elemental_Primary_Cryo",
             10: "Elemental_Secondary_Shock",
         },
     ),
     # Shotguns
-    "The Butcher": named(HYP_SG, {4: "Foregrip_01", 5: "Grip_01", 8: NOTHING}),
+    "The Butcher": named(HYP_SG, {4: "Foregrip_01", 5: "Grip_01", 7: "Scope_02", 8: NOTHING}),
     "Hellwalker": {},  # always the same gun
     "Anarchy": named(
-        TED_SG, {3: "Barrel_01_A Barrel_01_B Barrel_01_C", 4: "Grip_01", 5: "Foregrip_04", 8: NOTHING}
+        TED_SG, {3: "Barrel_01_A Barrel_01_B Barrel_01_C", 4: "Grip_01", 5: "Foregrip_04", 6: "Scope_01", 8: NOTHING}
     ),
     "Heart Breaker": named(
         HYP_SG,
@@ -150,6 +154,7 @@ PARTS: dict[str, dict[int, list[str]]] = {
             4: "Foregrip_01",
             5: "Grip_01",
             6: "Mag_02",
+            7: "Scope_02",
             8: "Ele_Cryo",
             9: "Shield_03",
         },
@@ -162,6 +167,7 @@ PARTS: dict[str, dict[int, list[str]]] = {
             4: "Foregrip_01",
             5: "Grip_01",
             6: "Mag_02",
+            7: "Scope_02",
             8: NOTHING,
             9: "Shield_03",
         },
@@ -186,31 +192,35 @@ PARTS: dict[str, dict[int, list[str]]] = {
             5: "Foregrip_02",
             6: "Grip_04",
             7: "Magazine_03",
+            8: "Rail_01",  # the fourth one has no room for a sight
+            9: "Scope_01",
             10: "Auto_Burst",
             11: NOTHING,
         },
     ),
     "Blade Fury": named(
-        JAK_AR, {1: "Trigger_04_BladeFury", 6: "Foregrip_04", 7: "Stock_03", 8: "StockMod_03"}
+        JAK_AR, {1: "Trigger_04_BladeFury", 6: "Foregrip_04", 7: "Stock_03", 8: "StockMod_03", 9: "Scope_01"}
     ),
     "O.P.Q. System": {
         **named("Part_ATL_AR_", {1: "Body_A Body_B Body_C"}),
         **named(
             "Part_AR_ATL_",
-            {3: "Barrel_02_A Barrel_02_B Barrel_02_C", 5: "Mag_03", 6: "Grip_04", 7: "Foregrip_01"},
+            {3: "Barrel_02_A Barrel_02_B Barrel_02_C", 5: "Mag_03", 6: "Grip_04", 7: "Foregrip_01", 8: "Scope_01"},
         ),
     },
-    "Rowan's Call": named(JAK_AR, {3: "Rowan_Ele_Fire", 4: "Bolt_01", 7: "Stock_01", 8: "StockMod_01"}),
+    "Rowan's Call": named(JAK_AR, {3: "Rowan_Ele_Fire", 4: "Bolt_01", 7: "Stock_01", 8: "StockMod_01", 9: "Scope_01"}),
     # SMGs
-    "Plasma Coil": named(MAL_SM, {5: "Mag_03_PlasmaCoil", 6: "Grip_01", 8: "Stock_03"}),
+    "Plasma Coil": named(MAL_SM, {4: "Scope_02", 5: "Mag_03_PlasmaCoil", 6: "Grip_01", 8: "Stock_03"}),
     "Flipper": {**MAL_SMG, 9: ["Part_SM_Mal_ElemPrimary_02_Cryo"], 10: ["Part_SM_Mal_ElemSecondary_03_Shock"]},
-    "Needle Gun": named(TED_SM, {6: "Foregrip_04", 7: "Grip_04", 8: NOTHING}),
+    "Needle Gun": named(TED_SM, {4: "Scope_01", 6: "Foregrip_04", 7: "Grip_04", 8: NOTHING}),
     "D.N.A.": MAL_SMG,
     "Blood-Starved Beast": named(
         DAL_SM,
         {
             1: "Body_A Body_B Body_C",
             4: "Bolt_01",
+            5: "Rail_01",
+            6: "Scope_02",
             7: "Mag_03",
             8: "Foregrip_04",
             9: "Grip_01",
@@ -222,9 +232,9 @@ PARTS: dict[str, dict[int, list[str]]] = {
     # Rocket launchers
     "Backburner": VLA_LAUNCHER,
     "Kickcharger": VLA_LAUNCHER,
-    "Plaguebearer": named(TOR_HW, {4: "Grip_03", 9: "Ele_Cryo"}),
-    "Hive": named(TOR_HW, {4: "Grip_03", 9: "Ele_Corr"}),  # it only comes in corrosive and radiation
-    "Yellowcake": named(COV_HW, {4: "Grip_03", 5: "Starter_03", 6: "Tail_03", 7: "Engine_03"}),
+    "Plaguebearer": named(TOR_HW, {4: "Grip_03", 8: "Scope_03", 9: "Ele_Cryo"}),
+    "Hive": named(TOR_HW, {4: "Grip_03", 8: "Scope_03", 9: "Ele_Corr"}),  # it only comes in corrosive and radiation
+    "Yellowcake": named(COV_HW, {4: "Grip_03", 5: "Starter_03", 6: "Tail_03", 7: "Engine_03", 8: "Scope_01"}),
     # Grenades
     "It's Piss": {},
     "Hex": named(GRENADE, {1: "Element_05_Cryo", 4: "Behavior_06_MIRV Behavior_22_Divider"}),
