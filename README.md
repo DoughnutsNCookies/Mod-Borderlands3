@@ -18,6 +18,7 @@ Sean's personal Borderlands 3 mods, for playing the story without the chores. Th
 | **DPS Tracker** | Shows your damage per second above the XP bar. After a fight it dims and shows that fight's average. |
 | **Chest Ammo** | Chests and other containers are more likely to have ammo for the weapon you're holding when you open them. |
 | **Tougher Enemies** | Gives enemies and bosses 10 times their normal health, or 2 to 30 times. Your own health and Zane's clone are unaffected. |
+| **Critical Text** | Makes the word CRITICAL on critical hits half its size, or any size down to hidden. RESIST and IMMUNE share its size, so they change with it. The damage numbers stay as they are. |
 
 Each one can be turned on and off on its own in the game's Mods menu, which also has their settings.
 

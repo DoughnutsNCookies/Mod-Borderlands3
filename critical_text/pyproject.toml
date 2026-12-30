@@ -1,0 +1,11 @@
+[project]
+name = "critical_text"
+version = "0.1.0"
+authors = [{ name = "Sean" }]
+description = "Makes the word CRITICAL that pops up on critical hits smaller, and RESIST and IMMUNE with it. The damage numbers stay the same size."
+
+[tool.sdkmod]
+name = "Critical Text"
+supported_games = ["BL3"]
+coop_support = "ClientSide"
+auto_enable = true
