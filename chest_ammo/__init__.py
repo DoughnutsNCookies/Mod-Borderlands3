@@ -1,8 +1,9 @@
 """Chest Ammo for Borderlands 3 (runs on the bl-sdk Python SDK).
 
 The game decides what's in a container when you open it, from lists where each kind of ammo has its
-own odds. This raises the odds of the ammo for the weapon you're holding, and changes them when you
-switch weapons. Enemies and vending machines use other lists, which are left alone.
+own odds. This raises the odds of the ammo for the weapon you're holding, or of the ammo you're
+lowest on once that one is full. Some chests share a list with enemies, so where the map has one,
+enemies drop more of that ammo too.
 """
 
 from __future__ import annotations
@@ -19,7 +20,9 @@ from unrealsdk.unreal import BoundFunction, UObject, WeakPointer, WrappedStruct
 
 BALANCE = "DA_InventoryBalance_Ammo_"
 AMMO_TYPE = "AmmoType_"
-OTHER_NAMES = {"Sniper": "SniperRifle"}  # everything else has the same name in both places
+CARRIED = "ResourcePool_Ammo_"
+OTHER_NAMES = {"Sniper": "SniperRifle"}  # everything else has the same name in all three places
+NOT_FOR_GUNS = {"Grenade"}  # can be the lowest for hours when you use two action skills instead
 
 CHECK_SECONDS = 0.25
 # Looking for the lists takes about 50 ms, so only do it when part of a map loads.
@@ -60,6 +63,25 @@ def held_ammo(pc: UObject) -> str | None:
         return None
     name = part.AmmoTypeData.Name.removeprefix(AMMO_TYPE)
     return OTHER_NAMES.get(name, name)
+
+
+def carried_ammo(pc: UObject) -> dict[str, float]:
+    """How full each kind of ammo is, from 0 to 1."""
+    full = {}
+    for pool in pc.PrimaryCharacter.ResourcePoolComponent.ResourcePools:
+        data, most = pool.ResourcePoolData, pool.MaxValue.Value
+        if data is not None and data.Name.startswith(CARRIED) and most > 0:
+            name = data.Name.removeprefix(CARRIED)
+            full[OTHER_NAMES.get(name, name)] = pool.CurrentValue / most
+    return full
+
+
+def wanted_ammo(held: str | None, carried: dict[str, float], in_chests: set[str]) -> str | None:
+    """Your weapon's ammo, or the kind you're lowest on if you can't carry more of it."""
+    if held is None or carried.get(held, 0) < 1:
+        return held
+    others = {a: full for a, full in carried.items() if a in in_chests - NOT_FOR_GUNS and full < 1}
+    return min(others, key=others.get, default=held)
 
 
 def ammo_in(pool: UObject) -> dict[int, str]:
@@ -138,7 +160,8 @@ def update(now: float) -> None:
     if State.look_at and now >= State.look_at[0]:
         State.look_at = [t for t in State.look_at if t > now]
         look()
-    apply(held_ammo(pc), more_likely.value)
+    in_chests = {odds.ammo for odds in State.odds}
+    apply(wanted_ammo(held_ammo(pc), carried_ammo(pc), in_chests), more_likely.value)
 
 
 @hook("/Script/Engine.HUD:ReceiveDrawHUD", Type.POST)
@@ -166,7 +189,8 @@ more_likely = SliderOption(
     100,
     1,
     True,
-    description="How much more often a container has ammo for the weapon you're holding. 1 is normal.",
+    description="How much more often a container has ammo for the weapon you're holding, or the ammo you're"
+    " lowest on when that's full. 1 is normal.",
 )
 
 

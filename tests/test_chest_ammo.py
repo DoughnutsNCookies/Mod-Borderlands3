@@ -81,7 +81,19 @@ def weapon(kind):
 
 hand = NS(weapon=weapon("Shotgun"))
 levels = [1, 2]
-pc = NS(PrimaryCharacter=NS(GetActiveWeapon=lambda _slot: hand.weapon), Outer=NS(Outer=NS(Levels=levels)))
+
+
+def carrying(kind, now, most):
+    return NS(ResourcePoolData=kind and NS(Name=kind), CurrentValue=now, MaxValue=NS(Value=most))
+
+
+bag = {
+    kind: carrying(f"ResourcePool_Ammo_{kind}", 10, most)
+    for kind, most in (("Shotgun", 80), ("SMG", 360), ("Sniper", 48), ("Pistol", 200), ("AssaultRifle", 280), ("Grenade", 30), ("Heavy", 12))
+}
+others = [carrying("ResourcePool_Health", 0, 100), carrying(None, 0, 1), carrying("ResourcePool_Ammo_Eridium", 0, 0)]
+body = NS(GetActiveWeapon=lambda _slot: hand.weapon, ResourcePoolComponent=NS(ResourcePools=[*bag.values(), *others]))
+pc = NS(PrimaryCharacter=body, Outer=NS(Outer=NS(Levels=levels)))
 
 
 def play(seconds):
@@ -128,8 +140,30 @@ for held in (weapon(None), None, weapon("Eridium")):
     play(1)
     assert scales(crate) == [1, 0.2, 1, 1, 1, 1] and scales(nested) == [0.5, 0.5]
 
-# The setting, and turning it off
+# Full: the kind you're lowest on for its size (SMG 10 of 360), then back once you've used some
 hand.weapon = weapon("Shotgun")
+bag["Shotgun"].CurrentValue = 80
+play(1)
+assert scales(nested) == [0.5, 10] and scales(crate) == [1, 0.2, 1, 1, 1, 1]
+bag["SMG"].CurrentValue = 360
+play(1)
+assert scales(crate) == [1, 0.2, 20, 1, 1, 1], "10 of 280 is lower than 10 of 200 or 48"
+bag["AssaultRifle"].CurrentValue = 280
+bag["Sniper"].CurrentValue = 1
+play(1)
+assert scales(crate) == [1, 0.2, 1, 1, 20, 1], "sniper ammo has another name in the lists"
+bag["Shotgun"].CurrentValue = 79
+play(1)
+assert scales(crate) == [1, 0.2, 1, 20, 1, 1]
+
+# Never grenades, and only kinds that containers have
+low = {"Shotgun": 1.0, "Grenade": 0.0, "Heavy": 0.0, "Pistol": 0.5}
+assert ca.wanted_ammo("Shotgun", low, {"Shotgun", "Grenade", "Pistol"}) == "Pistol"
+assert ca.wanted_ammo("Shotgun", low, {"Shotgun", "Heavy", "Pistol"}) == "Heavy"
+assert ca.wanted_ammo("Shotgun", {"Shotgun": 1.0, "Pistol": 1.0}, {"Shotgun", "Pistol"}) == "Shotgun", "all full"
+assert ca.wanted_ammo(None, low, {"Pistol"}) is None
+
+# The setting, and turning it off
 ca.more_likely.value = 3
 play(1)
 assert scales(crate)[3] == 3
@@ -142,6 +176,7 @@ assert scales(crate)[3] == 3
 # The game has unloaded a list
 crate.gone = True
 hand.weapon = weapon("SMG")
+bag["SMG"].CurrentValue = 10
 play(1)
 assert scales(nested) == [0.5, 1.5]
 pc = None

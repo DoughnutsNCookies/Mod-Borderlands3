@@ -1,8 +1,8 @@
 [project]
 name = "chest_ammo"
-version = "0.1.0"
+version = "0.2.0"
 authors = [{ name = "Sean" }]
-description = "Chests are more likely to have ammo for the weapon you're holding."
+description = "Chests are more likely to have ammo for the weapon you're holding, or your lowest ammo when that's full."
 
 [tool.sdkmod]
 name = "Chest Ammo"
