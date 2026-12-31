@@ -1,6 +1,6 @@
 [project]
 name = "driving_zoom"
-version = "0.2.0"
+version = "0.3.0"
 authors = [{ name = "Sean" }]
 description = "Zooms the minimap out while you're in a vehicle. On foot, hold Left Alt and scroll to zoom it."
 

@@ -97,7 +97,9 @@ assert len(saves) == 1, "saved once, after the last notch"
 assert m.on_zoom_in() == "block" and m.foot_zoom.value == 1.5
 for _ in range(20):
     assert m.on_zoom_out() == "block"
-assert m.foot_zoom.value == 4
+assert m.foot_zoom.value == 20
+frames(0.5)
+assert arm.TargetArmLength == 100000
 for _ in range(20):
     m.on_zoom_in()
 frames(0.5)

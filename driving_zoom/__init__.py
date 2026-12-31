@@ -26,7 +26,8 @@ TRANSITION_SECONDS = 0.6
 SCROLL_SECONDS = 0.15  # the same, for one notch of the mouse wheel
 SAVE_AFTER_SECONDS = 2.0  # once you stop scrolling
 HOLD_KEY = "LeftAlt"  # the game doesn't use it, and scrolling alone switches weapons
-ON_FOOT = (0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 2.5, 3.0, 4.0)  # one notch each
+# One notch each. The biggest shows about as much as the big map does when it's zoomed out.
+ON_FOOT = (0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 2.5, 3.0, 4.0, 5.0, 6.0, 8.0, 10.0, 13.0, 16.0, 20.0)
 
 # For trying other ways to zoom without restarting the game, e.g. {"method": "fov"}
 TUNING_FILE = SETTINGS_DIR / "driving_zoom_tuning.json"
