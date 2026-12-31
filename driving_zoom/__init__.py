@@ -1,6 +1,7 @@
 """Driving Zoom for Borderlands 3 (runs on the bl-sdk Python SDK).
 
-Zooms the minimap out while you're in a vehicle, and back in when you get out.
+Zooms the minimap out while you're in a vehicle, and back in when you get out. On foot, hold Left Alt
+and scroll to choose the zoom.
 
 The minimap is drawn by a camera above a model of the map, so zooming out means pulling that camera
 back. The game keeps the distance both on the camera's arm and in a settings object, so both are
@@ -15,13 +16,17 @@ import time
 from typing import Any
 
 import unrealsdk
-from mods_base import SETTINGS_DIR, SliderOption, build_mod, get_pc, hook
-from unrealsdk import logging
-from unrealsdk.hooks import Type
+from mods_base import SETTINGS_DIR, BoolOption, SliderOption, build_mod, get_pc, hook, keybind
+from unrealsdk import logging, make_struct
+from unrealsdk.hooks import Block, Type
 from unrealsdk.unreal import BoundFunction, UObject, WrappedStruct
 
 VEHICLE_CHECK_SECONDS = 0.25
 TRANSITION_SECONDS = 0.6
+SCROLL_SECONDS = 0.15  # the same, for one notch of the mouse wheel
+SAVE_AFTER_SECONDS = 2.0  # once you stop scrolling
+HOLD_KEY = "LeftAlt"  # the game doesn't use it, and scrolling alone switches weapons
+ON_FOOT = (0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 2.5, 3.0, 4.0)  # one notch each
 
 # For trying other ways to zoom without restarting the game, e.g. {"method": "fov"}
 TUNING_FILE = SETTINGS_DIR / "driving_zoom_tuning.json"
@@ -34,6 +39,10 @@ class State:
     zoom: float = 1.0  # what is applied now: 1 is the normal minimap
     next_check: float = 0.0
     last_frame: float = 0.0
+    target: float = 1.0
+    speed: float = 1.0  # zoom per second, to reach the target
+    scrolled: bool = False
+    save_at: float | None = None
     report_at: float | None = None
     # Values before the mod touched them, by object path and field.
     originals: dict[tuple[str, str], float] = {}
@@ -87,7 +96,7 @@ def restore(viewer: UObject | None) -> None:
                 original = State.originals.get((obj._path_name(), field))
                 if original is not None:
                     setattr(obj, field, original)
-    State.zoom = 1.0
+    State.zoom = State.target = 1.0
 
 
 def current_viewer() -> UObject | None:
@@ -130,7 +139,11 @@ def update() -> None:
             if viewer is not None:
                 log(f"{'entered' if driving else 'left'} a vehicle: {values(viewer)}")
 
-    target = zoom_level.value if State.driving else 1.0
+    if State.save_at is not None and now >= State.save_at:
+        State.save_at = None
+        foot_zoom.mod.save_settings()
+
+    target = zoom_level.value if State.driving else foot_zoom.value
     if State.zoom == target == 1.0 and State.report_at is None:
         return
     viewer = current_viewer()
@@ -144,10 +157,50 @@ def update() -> None:
         log(f"2 seconds later, zoom {State.zoom:.2f}: {values(viewer)}")
 
     if State.zoom != target:
-        step = elapsed / TRANSITION_SECONDS * abs(zoom_level.value - 1.0 or 1.0)
         gap = target - State.zoom
+        if target != State.target:
+            State.target = target
+            State.speed = abs(gap) / (SCROLL_SECONDS if State.scrolled else TRANSITION_SECONDS)
+            State.scrolled = False
+        step = elapsed * State.speed
         State.zoom = target if abs(gap) <= step else State.zoom + math.copysign(step, gap)
     apply(viewer, State.zoom)
+
+
+def next_zoom(zoom: float, notches: int) -> float:
+    """Where a notch of the wheel goes from here. The slider in the menu can be between two of them."""
+    if notches > 0:
+        return next((z for z in ON_FOOT if z > zoom + 0.01), ON_FOOT[-1])
+    return next((z for z in reversed(ON_FOOT) if z < zoom - 0.01), ON_FOOT[0])
+
+
+def scroll(notches: int) -> type[Block] | None:
+    """Zooms the minimap, and keeps the wheel from also switching weapons when it did."""
+    try:
+        pc = get_pc(possibly_loading=True)
+        if pc is None or pc.Pawn is None or in_vehicle(pc):
+            return None
+        if not scroll_alone.value and not pc.IsInputKeyDown(make_struct("Key", KeyName=HOLD_KEY)):
+            return None
+        zoom = next_zoom(foot_zoom.value, notches)
+        if zoom != foot_zoom.value:
+            foot_zoom.value = zoom
+            State.scrolled = True
+            State.save_at = time.monotonic() + SAVE_AFTER_SECONDS
+        return Block
+    except Exception as ex:  # noqa: BLE001
+        logging.error(f"[Driving Zoom] couldn't zoom: {ex!r}")
+        return None
+
+
+@keybind("Zoom the minimap in", "MouseScrollUp", description="On foot, while holding Left Alt.")
+def on_zoom_in() -> type[Block] | None:
+    return scroll(-1)
+
+
+@keybind("Zoom the minimap out", "MouseScrollDown", description="On foot, while holding Left Alt.")
+def on_zoom_out() -> type[Block] | None:
+    return scroll(1)
 
 
 @hook("/Script/Engine.HUD:ReceiveDrawHUD", Type.POST)
@@ -158,7 +211,7 @@ def on_draw_hud(_obj: UObject, _args: WrappedStruct, _ret: Any, _func: BoundFunc
         logging.error(f"[Driving Zoom] failed, trying again in 10 seconds: {ex!r}")
         State.last_frame = State.next_check = time.monotonic() + 10
         State.driving = False
-        State.zoom = 1.0
+        State.zoom = State.target = 1.0
         State.report_at = None
 
 
@@ -180,6 +233,22 @@ zoom_level = SliderOption(
     0.25,
     False,
     description="How much further the minimap shows while you're in a vehicle. 1 is the normal size.",
+)
+
+
+foot_zoom = SliderOption(
+    "Zoom on foot",
+    1.0,
+    ON_FOOT[0],
+    ON_FOOT[-1],
+    0.25,
+    False,
+    description="How much the minimap shows on foot. Hold Left Alt and scroll to change it while playing.",
+)
+scroll_alone = BoolOption(
+    "Zoom without holding Left Alt",
+    False,
+    description="Scrolling always zooms the minimap on foot, and no longer switches weapons.",
 )
 
 

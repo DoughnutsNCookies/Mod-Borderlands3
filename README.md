@@ -7,7 +7,7 @@ Sean's personal Borderlands 3 mods, for playing the story without the chores. Th
 | **Map Reveal** | Clears the map fog, shows crew challenges and Eridian writings, and unlocks the fast travel stations when you load into a map. The big map opens zoomed out. F7 runs it again. |
 | **Mission Markers** | Shows the markers for all your active missions at once, on the big map, the minimap and in the world. Each mission has its own colour. |
 | **Save History** | Saves every 5 minutes, when you enter a map and when your mission changes, and keeps a copy of every save so you can go back and redo something. F6 saves a copy now. |
-| **Driving Zoom** | Zooms the minimap out while you're in a vehicle. |
+| **Driving Zoom** | Zooms the minimap out while you're in a vehicle. On foot, hold Left Alt and scroll to zoom it yourself. |
 | **Quick Travel** | Skips the 6.5-second purple tunnel when you fast travel. Loading screens between maps are not affected. |
 | **Unlimited Boost** | Boost never runs out in the vehicle you're in. |
 | **Skip Dialogue** | Press Y while someone is talking to jump to the next subtitle. |
