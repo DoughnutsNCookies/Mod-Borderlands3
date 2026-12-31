@@ -493,10 +493,10 @@ for game_moves_it in (True, False):
             mm.update_map(view)
         assert mesh.OwningSceneCapture is mini and added == ["big", "mini"], "and back again"
         assert numbers["Minimap Active"] == 1
-    # Driving zooms the minimap out 4 times, and the marker keeps its size. The big map isn't affected.
+    # Driving zooms the minimap out 4 times, and the marker gets a bit smaller, not 4 times. The big map isn't affected.
     view.MinimapSpringArm.TargetArmLength = 20000.0
     mm.update_map(view)
-    assert abs(numbers["Icon Size Scale"] - 7.2) < 0.01
+    assert abs(numbers["Icon Size Scale"] - 7.2 * mm.logic.shrink(4)) < 0.01
     view.bShowingZoneMap, view.bShowingMiniMap = True, False
     mm.update_map(view)
     assert numbers["Icon Size Scale"] == 1.8

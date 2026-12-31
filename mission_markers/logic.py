@@ -19,6 +19,16 @@ class Mission:
     target_map: str | None = None
 
 
+def shrink(zoomed: float) -> float:
+    """How big a marker looks on a minimap that shows this many times more than normal."""
+    return max(zoomed**-0.35, 0.4)
+
+
+def edge_size(percent: int, zoomed: float) -> int:
+    """The same for a marker on the minimap's edge, which is drawn at this size when it isn't zoomed."""
+    return max(round(percent * shrink(zoomed)), min(percent, 40))
+
+
 def only_a_repeat(offered: list[tuple[str, bool]], finished: set[str]) -> bool:
     """Whether everything on offer here is something you've done before. Offers are (mission, whether the
     game lets you repeat it). It lets you repeat arenas and raids too, and those are new the first time.

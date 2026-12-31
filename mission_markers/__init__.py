@@ -611,13 +611,18 @@ def show_on_current_map(viewer: UObject, markers: list[Marker]) -> None:
         marker.on_big_map = big
 
 
+def zoomed_out(viewer: UObject | None) -> float:
+    """How many times more than normal the minimap shows."""
+    arm = viewer.MinimapSpringArm if viewer else None
+    return max(arm.TargetArmLength / MINIMAP_DISTANCE, 1.0) if arm else 1.0
+
+
 def keep_size(viewer: UObject, icons: list[UObject]) -> None:
     """Icons inside the minimap shrink when it zooms out, which Driving Zoom does. Mission markers
-    would be too small to see."""
-    arm = viewer.MinimapSpringArm
-    zoomed = max(arm.TargetArmLength / MINIMAP_DISTANCE, 1.0) if arm and viewer.bShowingMiniMap else 1.0
+    would soon be too small to see, so they shrink much less."""
+    zoomed = zoomed_out(viewer) if viewer.bShowingMiniMap else 1.0
     for icon in icons:
-        material, scale = material_of(icon), MAP_ICON_SCALE * zoomed
+        material, scale = material_of(icon), MAP_ICON_SCALE * zoomed * logic.shrink(zoomed)
         if material and abs(material.K2_GetScalarParameterValue("Icon Size Scale") - scale) > 0.01:
             material.SetScalarParameterValue("Icon Size Scale", scale)
 
@@ -887,8 +892,10 @@ def update_minimap(now: float) -> None:
         park_minimap_icon(icon)
 
     closest = min((away for _, away in sizes), default=0.0)
+    zoomed = zoomed_out(pc.SpawnedZoneMap)
     for instance, away in sizes:
-        set_size(instance, logic.marker_size(away, closest) if size_by_distance.value else 100)
+        percent = logic.marker_size(away, closest) if size_by_distance.value else 100
+        set_size(instance, logic.edge_size(percent, zoomed))
 
 
 def viewer_reach(pc: UObject) -> float:

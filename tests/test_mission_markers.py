@@ -17,6 +17,13 @@ assert logic.first_exit(links, "/game/prologue_p", "/Game/Far_P") == "ToSac"
 assert logic.first_exit(links, "/game/prologue_p", "/Game/Nowhere_P") is None
 assert logic.first_exit(links, "/game/prologue_p", "/Game/Prologue_P") is None
 
+# Markers get smaller as the minimap zooms out, but never too small to see
+sizes = [logic.shrink(z) for z in (1, 2, 4, 8, 13, 20)]
+assert sizes[0] == 1 and sizes == sorted(sizes, reverse=True) and 0.6 < sizes[2] < 0.65 and sizes[-1] == 0.4
+
+assert logic.edge_size(115, 1) == 115 and logic.edge_size(55, 1) == 55
+assert logic.edge_size(115, 4) == 71 and logic.edge_size(55, 4) == 40 and logic.edge_size(115, 20) == 46
+
 # Offers: only hidden when everything there has been done before
 repeat = logic.only_a_repeat
 assert repeat([("Mission_DynastyDash_Wetlands_Repeatable_C", True)], {"Mission_DynastyDash_Wetlands_C"})

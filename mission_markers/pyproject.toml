@@ -1,6 +1,6 @@
 [project]
 name = "mission_markers"
-version = "0.9.0"
+version = "0.9.1"
 authors = [{ name = "Sean" }]
 description = "Shows the markers for all your active missions at once, with a colour and shape for each mission."
 
