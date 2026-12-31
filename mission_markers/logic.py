@@ -29,6 +29,14 @@ def edge_size(percent: int, zoomed: float) -> int:
     return max(round(percent * shrink(zoomed)), min(percent, 40))
 
 
+def arrow_on_minimap(size: float, zoomed: float) -> float:
+    """How much bigger to draw your arrow there. It's part of the map, so zooming out shrinks it unless
+    it grows as well. The minimap is small, so it gets less of the extra size than the big map."""
+    if size == 1:
+        return 1.0
+    return max(size * 0.7, 1.0) * zoomed * max(zoomed**-0.2, 0.6)
+
+
 def only_a_repeat(offered: list[tuple[str, bool]], finished: set[str]) -> bool:
     """Whether everything on offer here is something you've done before. Offers are (mission, whether the
     game lets you repeat it). It lets you repeat arenas and raids too, and those are new the first time.

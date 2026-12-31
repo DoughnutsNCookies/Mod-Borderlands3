@@ -39,7 +39,7 @@ r.WeakPointer = Weak
 b = types.ModuleType("mods_base")
 b.hook = lambda *_a: lambda f: f
 b.build_mod = lambda: None
-b.BoolOption = b.HiddenOption = Generic
+b.BoolOption = b.HiddenOption = b.SliderOption = Generic
 b.ObjectFlags = NS(KEEP_ALIVE=0x80)
 b.get_pc = lambda possibly_loading=False: pc
 sys.modules |= {"unrealsdk": u, "unrealsdk.hooks": h, "unrealsdk.unreal": r, "mods_base": b}
@@ -452,6 +452,19 @@ assert mm.texture("Main") is not first and len(loads) == 2 and len(keepers) == 1
 mm.attempt = lambda *_a: None
 mm.hide_dlc.value = False
 assert mm.hidden_offer_ids() == set()
+
+# Your arrow, on a new map with the game's own sizes
+now_set, writes = {"Player Icon Minimap Size": 12.0, "Player Icon Scale Min": 7.0, "Player Icon Scale Max": 20.0}, []
+u.find_object = lambda *_a: "settings"
+u.find_class = lambda _n: NS(ClassDefaultObject=NS(
+    GetScalarParameterValue=lambda _pc, _c, name: now_set[name],
+    SetScalarParameterValue=lambda _pc, _c, name, x: (writes.append(name), now_set.__setitem__(name, x))))
+for _ in range(3):
+    mm.size_arrow(pc, 2.0)
+assert len(writes) == 3 and now_set["Player Icon Scale Min"] == 14 and now_set["Player Icon Scale Max"] == 40
+assert abs(now_set["Player Icon Minimap Size"] - 16.8) < 0.01
+mm.size_arrow(pc, 1.0)
+assert list(now_set.values()) == [12, 7, 20], "the game's sizes when turned off"
 
 # The minimap and the big map have a camera each, and an icon belongs to one of them. Opening and
 # closing the map has to move it, even if the game's own function only adds it to the list.

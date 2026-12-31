@@ -24,6 +24,11 @@ assert sizes[0] == 1 and sizes == sorted(sizes, reverse=True) and 0.6 < sizes[2]
 assert logic.edge_size(115, 1) == 115 and logic.edge_size(55, 1) == 55
 assert logic.edge_size(115, 4) == 71 and logic.edge_size(55, 4) == 40 and logic.edge_size(115, 20) == 46
 
+# Your arrow: bigger, and it still looks more than half that size when zoomed right out
+assert logic.arrow_on_minimap(1, 1) == logic.arrow_on_minimap(1, 5) == 1, "the game's own size"
+assert abs(logic.arrow_on_minimap(2, 1) - 1.4) < 0.01 and logic.arrow_on_minimap(1.25, 1) == 1
+assert abs(logic.arrow_on_minimap(2, 20) / 20 - 1.4 * 0.6) < 0.01
+
 # Offers: only hidden when everything there has been done before
 repeat = logic.only_a_repeat
 assert repeat([("Mission_DynastyDash_Wetlands_Repeatable_C", True)], {"Mission_DynastyDash_Wetlands_C"})

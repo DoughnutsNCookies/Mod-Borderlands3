@@ -51,7 +51,7 @@ class Option:
         self.value, self.save = value, lambda: None
 
 
-b.BoolOption = b.HiddenOption = Option
+b.BoolOption = b.HiddenOption = b.SliderOption = Option
 b.ObjectFlags = NS(KEEP_ALIVE=0x80)
 b.get_pc = lambda possibly_loading=False: pc
 sys.modules |= {"unrealsdk": u, "unrealsdk.hooks": h, "unrealsdk.unreal": r, "mods_base": b}

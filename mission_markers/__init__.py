@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 
 import unrealsdk
-from mods_base import BoolOption, HiddenOption, ObjectFlags, build_mod, get_pc, hook
+from mods_base import BoolOption, HiddenOption, ObjectFlags, SliderOption, build_mod, get_pc, hook
 from unrealsdk import logging, make_struct
 from unrealsdk.hooks import Type
 from unrealsdk.unreal import BoundFunction, UObject, WeakPointer, WrappedStruct
@@ -69,6 +69,14 @@ MISSION_POI = "/Game/GameData/ZoneMap/POI_Types/POI_MissionObjective.POI_Mission
 OFFER_POI, DLC_OFFER_POI = "POI_MissionGiver", "POI_MissionGiver_DLC"
 DLC_OFFER_ICON = "UIData_MissionIcon_Available_DLC"
 POINT_ICON = "/Game/UI/InWorldContainer/UIData_WaypointIcon_Mission.UIData_WaypointIcon_Mission"
+
+MAP_LOOK = (
+    "/Game/InteractiveObjects/GameSystemMachines/ZoneMap/Materials/"
+    "ParamCollection_ZoneMap.ParamCollection_ZoneMap"
+)
+# How big the game draws your arrow. The big map goes from one to the other as you zoom out.
+ARROW_MINIMAP = ("Player Icon Minimap Size", 12.0)
+ARROW_BIG_MAP = (("Player Icon Scale Min", 7.0), ("Player Icon Scale Max", 20.0))
 
 
 @dataclass
@@ -735,6 +743,18 @@ def hide_offers(viewer: UObject, dlc: bool, repeats: bool) -> None:
     State.hidden_offers = hidden
 
 
+def size_arrow(pc: UObject, size: float) -> None:
+    """Your own arrow. These are the game's settings for this map, so a new map starts with its own."""
+    settings = unrealsdk.find_object("MaterialParameterCollection", MAP_LOOK)
+    library = unrealsdk.find_class("KismetMaterialLibrary").ClassDefaultObject
+    name, normal = ARROW_MINIMAP
+    wanted = {name: normal * logic.arrow_on_minimap(size, zoomed_out(pc.SpawnedZoneMap))}
+    wanted |= {name: normal * size for name, normal in ARROW_BIG_MAP}
+    for name, value in wanted.items():
+        if abs(library.GetScalarParameterValue(pc, settings, name) - value) > 0.01:
+            library.SetScalarParameterValue(pc, settings, name, value)
+
+
 # ---------------------------------------------------------------- drawing: in the world
 
 
@@ -1032,6 +1052,7 @@ def update() -> None:
 
     attempt("the big map", update_map, viewer)
     attempt("hiding mission offers", hide_offers, viewer, hide_dlc.value, hide_repeats.value)
+    attempt("your arrow", size_arrow, pc, arrow_size.value)
     attempt("markers in the world", update_world, now)
     attempt("the minimap", update_minimap, now)
     if menu_open and not viewer.bShowingZoneMap:
@@ -1090,6 +1111,16 @@ size_by_distance = BoolOption(
     description="On the minimap, make the closest mission's marker the biggest.",
 )
 
+arrow_size = SliderOption(
+    "Your arrow's size",
+    2.0,
+    1.0,
+    4.0,
+    0.25,
+    False,
+    description="How big the arrow showing where you are and which way you face is. 1 is the game's size.",
+)
+
 
 def on_enable() -> None:
     start()
@@ -1100,6 +1131,7 @@ def on_disable() -> None:
     pc = get_pc(possibly_loading=True)
     if pc is not None and pc.SpawnedZoneMap is not None:
         attempt("resetting the big map", colour_tracked_map_icons, pc.SpawnedZoneMap, None)
+        attempt("resetting your arrow", size_arrow, pc, 1.0)
         attempt("showing mission offers", hide_offers, pc.SpawnedZoneMap, False, False)
     minimap = State.minimap()
     ours = our_minimap_icons(minimap) if minimap is not None else []
