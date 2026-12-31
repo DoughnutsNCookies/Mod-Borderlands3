@@ -7,7 +7,7 @@ from collections import deque
 from collections.abc import Iterable
 from dataclasses import dataclass
 
-MISSION_ACTIVE = 1  # the game's EMissionStatus
+MISSION_ACTIVE, MISSION_COMPLETE = 1, 2  # the game's EMissionStatus
 
 
 @dataclass
@@ -17,6 +17,15 @@ class Mission:
     name: str
     main: bool = False
     target_map: str | None = None
+
+
+def only_a_repeat(offered: list[tuple[str, bool]], finished: set[str]) -> bool:
+    """Whether everything on offer here is something you've done before. Offers are (mission, whether the
+    game lets you repeat it). It lets you repeat arenas and raids too, and those are new the first time.
+    Others have a separate mission for the repeats, which only comes up after the real one."""
+    return bool(offered) and all(
+        repeatable and (name in finished or "_Repeatable" in name) for name, repeatable in offered
+    )
 
 
 def first_exit(links: Iterable[tuple[str, str, str]], start: str, goal: str) -> str | None:

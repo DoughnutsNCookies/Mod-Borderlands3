@@ -44,6 +44,7 @@ The main mission is an orange diamond. Side missions are pink, lime, purple and 
 - On the minimap, the closest marker is the biggest. "Size by distance" turns that off.
 - "Show in the world" turns off the markers you see while walking around.
 - The markers for starting a DLC are hidden. "Hide DLC mission offers" brings them back.
+- The markers for repeating a mission you've finished are hidden, and "Hide repeatable missions" brings them back. Arenas and raids are marked until you've finished them once.
 - The game's missions are only read, never changed.
 
 `logic.py` decides what to show and has no game code in it, so it can be tested on its own. `make_icons.py` redraws the icons (needs Pillow).

@@ -66,7 +66,7 @@ AS_INT, AS_NUMBER = 3, 4  # the HUD's kinds of value
 NORMAL, HIDDEN = -1, -2  # instead of a colour's number
 
 MISSION_POI = "/Game/GameData/ZoneMap/POI_Types/POI_MissionObjective.POI_MissionObjective"
-DLC_OFFER_POI = "POI_MissionGiver_DLC"
+OFFER_POI, DLC_OFFER_POI = "POI_MissionGiver", "POI_MissionGiver_DLC"
 DLC_OFFER_ICON = "UIData_MissionIcon_Available_DLC"
 POINT_ICON = "/Game/UI/InWorldContainer/UIData_WaypointIcon_Mission.UIData_WaypointIcon_Mission"
 
@@ -123,6 +123,8 @@ class State:
     drawn: dict[str, tuple[WeakPointer, Any]] = {}
     painted: dict[str, WeakPointer] = {}  # the game's map icons that have our picture
     painted_as: Any = None
+    hidden_offers: dict[str, WeakPointer] = {}  # the game's map icons that we hid
+    repeat_ids: set[tuple[int, int]] = set()  # offers of missions you've done before
     repaint_at: float = 0.0
     keeper: WeakPointer = WeakPointer()
     menu_open: bool = False
@@ -387,12 +389,12 @@ def tracked_ids() -> set[tuple[int, int]]:
     return {(i.IconGuid.A, i.IconGuid.B) for i in tracked_icons()}
 
 
-def dlc_offer_ids() -> set[tuple[int, int]]:
+def hidden_offer_ids() -> set[tuple[int, int]]:
     pc = get_pc(possibly_loading=True)
     tracker = pc and pc.PlayerMissionComponent and pc.PlayerMissionComponent.CachedMissionTracker
     if not tracker or not hide_dlc.value:
-        return set()
-    return {
+        return State.repeat_ids
+    return State.repeat_ids | {
         (i.IconGuid.A, i.IconGuid.B)
         for i in tracker.ActiveIcons
         if i.IconData is not None and i.IconData.Name == DLC_OFFER_ICON
@@ -679,14 +681,45 @@ def colour_tracked_map_icons(viewer: UObject, mission: str | None) -> None:
     State.painted = painted
 
 
-def hide_dlc_offers(viewer: UObject, hide: bool) -> None:
-    """The markers for starting a DLC. Hiding one doesn't stop you from accepting its mission."""
+def is_repeat_offer(entry: WrappedStruct, finished: set[str]) -> bool:
+    # One that isn't loaded can't be checked, so it counts as new.
+    missions = list(entry.DirectorMissions)
+    offered = [(m.Name, bool(m.ClassDefaultObject.bRepeatable)) if m else ("", False) for m in missions]
+    return logic.only_a_repeat(offered, finished)
+
+
+def finished_missions() -> set[str]:
+    pc = get_pc(possibly_loading=True)
+    data = playthrough(pc) if pc else None
+    return {
+        entry.MissionClass.Name
+        for entry in (data.MissionList if data else ())
+        if entry.MissionClass is not None and int(entry.Status) == logic.MISSION_COMPLETE
+    }
+
+
+def hide_offers(viewer: UObject, dlc: bool, repeats: bool) -> None:
+    """The markers for starting a DLC, or for a mission you've done before. Hiding one doesn't stop you
+    from accepting its mission."""
+    finished = finished_missions() if repeats else set()
+    hidden: dict[str, WeakPointer] = {}
+    State.repeat_ids = set()
     for icons in (viewer.MapStaticMissionIcons, viewer.MapDynamicMissionIcons):
         for info in icons:
-            kind = info.MissionWaypointEntry.PointOfInterestType
+            entry = info.MissionWaypointEntry
+            kind = entry.PointOfInterestType.Name if entry.PointOfInterestType is not None else ""
+            hide = dlc and kind == DLC_OFFER_POI
+            if repeats and kind in (OFFER_POI, DLC_OFFER_POI) and is_repeat_offer(entry, finished):
+                hide = True
+                State.repeat_ids.add((info.IconGuid.A, info.IconGuid.B))
             icon = deref(info.IconActor)
-            if not exists(icon) or kind is None or kind.Name != DLC_OFFER_POI:
+            if not exists(icon):
                 continue
+            path = icon._path_name()
+            if hide:
+                hidden[path] = WeakPointer(icon)
+            elif path not in State.hidden_offers or State.hidden_offers[path]() != icon:
+                continue  # never hidden, so leave it to the game
             here = info.IconLocation
             # Moved as well, or its name would still pop up when you point at the empty spot.
             place = make_struct("Vector", X=FAR_AWAY if hide else here.X, Y=here.Y, Z=here.Z)
@@ -694,6 +727,7 @@ def hide_dlc_offers(viewer: UObject, hide: bool) -> None:
                 icon.K2_SetActorLocation(place, False, make_struct("HitResult"), True)
             if bool(icon.StaticMesh.bVisible) == hide:
                 icon.StaticMesh.SetVisibility(not hide, False)
+    State.hidden_offers = hidden
 
 
 # ---------------------------------------------------------------- drawing: in the world
@@ -736,12 +770,12 @@ def update_world(now: float) -> None:
         return
     show = show_in_world.value
     ours = {}
-    game_ids, dlc_offers = tracked_ids(), dlc_offer_ids()
+    game_ids, hidden_offers = tracked_ids(), hidden_offer_ids()
     for icon in container.ActiveIcons:
         guid = icon.TargetGuid
         if guid.A == GUID_TAG:
             ours[guid.B] = icon
-        elif (guid.A, guid.B) in dlc_offers:
+        elif (guid.A, guid.B) in hidden_offers:
             set_colour(icon, HIDDEN)
         else:
             tint(icon, State.tracked if (guid.A, guid.B) in game_ids else None)
@@ -797,12 +831,12 @@ def update_minimap(now: float) -> None:
     player = pc.Pawn.K2_GetActorLocation()
     reach = viewer_reach(pc)
     sizes: list[tuple[UObject | None, float]] = []  # each mission marker, and how far away it is
-    game_ids, dlc_offers = tracked_ids(), dlc_offer_ids()
+    game_ids, hidden_offers = tracked_ids(), hidden_offer_ids()
     for icon in widget.TrackedIcons:
         if int(icon.TrackedType) == 0:
             continue
         guid = (icon.TargetGuid.A, icon.TargetGuid.B)
-        if guid in dlc_offers:
+        if guid in hidden_offers:
             set_colour(icon.IconInstance, HIDDEN)
             continue
         theirs = guid in game_ids
@@ -990,7 +1024,7 @@ def update() -> None:
         attempt("comparing with the game", compare_with_game)
 
     attempt("the big map", update_map, viewer)
-    attempt("hiding DLC missions", hide_dlc_offers, viewer, hide_dlc.value)
+    attempt("hiding mission offers", hide_offers, viewer, hide_dlc.value, hide_repeats.value)
     attempt("markers in the world", update_world, now)
     attempt("the minimap", update_minimap, now)
     if menu_open and not viewer.bShowingZoneMap:
@@ -1038,6 +1072,11 @@ hide_dlc = BoolOption(
     True,
     description="Hide the markers for starting a DLC. You can still accept those missions.",
 )
+hide_repeats = BoolOption(
+    "Hide repeatable missions",
+    True,
+    description="Hide the markers for doing a finished mission again. You can still accept those missions.",
+)
 size_by_distance = BoolOption(
     "Size by distance",
     True,
@@ -1054,7 +1093,7 @@ def on_disable() -> None:
     pc = get_pc(possibly_loading=True)
     if pc is not None and pc.SpawnedZoneMap is not None:
         attempt("resetting the big map", colour_tracked_map_icons, pc.SpawnedZoneMap, None)
-        attempt("showing DLC missions", hide_dlc_offers, pc.SpawnedZoneMap, False)
+        attempt("showing mission offers", hide_offers, pc.SpawnedZoneMap, False, False)
     minimap = State.minimap()
     ours = our_minimap_icons(minimap) if minimap is not None else []
     parked = {icon.IconInstance._path_name() for icon in ours if icon.IconInstance}

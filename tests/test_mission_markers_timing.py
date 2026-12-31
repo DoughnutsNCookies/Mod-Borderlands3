@@ -314,7 +314,7 @@ pc.PlayerMissionComponent = NS(CachedMissionTracker=NS(ActiveIcons=[
 source = Path(mm.__file__).read_text(encoding="utf-8")
 start = source.index("def tracked_icons()")
 exec(compile(source[start : source.index("# ----", start)], "ids", "exec"), mm.__dict__)
-assert mm.tracked_ids() == {(7, 8)} and mm.dlc_offer_ids() == {(21, 1)}
+assert mm.tracked_ids() == {(7, 8)} and mm.hidden_offer_ids() == {(21, 1)}
 mm.State.tracked = "Main"
 
 
@@ -353,19 +353,42 @@ class MapIcon:
 
 
 on_map = lambda guid, x, kind: NS(IconGuid=NS(A=guid[0], B=guid[1]), IconActor=Weak(MapIcon(x)), IconLocation=V(x),
-                                  MissionWaypointEntry=NS(PointOfInterestType=NS(Name=kind)))
+                                  MissionWaypointEntry=NS(PointOfInterestType=NS(Name=kind), DirectorMissions=[]))
 tracked_one, normal, dlc = (on_map((7, 8), 10.0, "POI_MissionObjective"), on_map((20, 1), 20.0, "POI_MissionGiver"),
                             on_map((21, 1), 30.0, "POI_MissionGiver_DLC"))
 viewer.MapStaticMissionIcons, viewer.MapDynamicMissionIcons = [tracked_one, normal, dlc], []
 mm.texture = lambda mission, tracked=False: f"{mission} tracked"
 mm.colour_tracked_map_icons(viewer, "Main")
 mm.colour_tracked_map_icons(viewer, "Main")
-mm.hide_dlc_offers(viewer, True)
+mm.hide_offers(viewer, True, False)
 assert [i.IconActor().now for i in (tracked_one, normal, dlc)] == ["Main tracked", "game's own", "game's own"]
 assert [i.IconActor().StaticMesh.bVisible for i in (tracked_one, normal, dlc)] == [True, True, False]
 assert dlc.IconActor().at.X > 1_000_000
-mm.hide_dlc_offers(viewer, False)
+mm.hide_offers(viewer, False, False)
 assert dlc.IconActor().StaticMesh.bVisible and dlc.IconActor().at.X == 30.0, "comes back when turned off"
+# An offer to repeat a mission is hidden everywhere, until there's a new mission at the same place
+quest = lambda name, repeatable: NS(Name=name, ClassDefaultObject=NS(bRepeatable=repeatable))
+pc.PlayerMissionComponent.CachedPlaythroughIndex = 0
+pc.PlayerMissionComponent.MissionPlaythroughs = [NS(MissionList=[NS(MissionClass=quest("Arena", True), Status=2),
+                                                                NS(MissionClass=None, Status=0)])]
+is_shown = lambda i: i.IconActor().StaticMesh.bVisible and i.IconActor().at.X == i.IconLocation.X
+offers = normal.MissionWaypointEntry
+for missions, shown in (([quest("Dash_Repeatable_C", True)], False), ([quest("Arena", True)], False),
+                        ([quest("Arena", True), quest("New", False)], True), ([quest("Arena", True)], False),
+                        ([None], True), ([quest("Raid", True)], True), ([quest("Arena", True)], False)):
+    offers.DirectorMissions = missions
+    mm.hide_offers(viewer, False, True)
+    assert is_shown(normal) == shown and is_shown(dlc) and is_shown(tracked_one), missions
+    assert mm.State.repeat_ids == (set() if shown else {(20, 1)})
+assert mm.hidden_offer_ids() == {(20, 1), (21, 1)}
+mm.hide_offers(viewer, False, False)
+assert is_shown(normal) and mm.hidden_offer_ids() == {(21, 1)}, "comes back when turned off"
+normal.IconActor().StaticMesh.bVisible, offers.DirectorMissions = False, [quest("New", False)]
+mm.hide_offers(viewer, True, True)
+mm.hide_offers(viewer, False, False)
+assert not normal.IconActor().StaticMesh.bVisible, "one the game hid itself is left alone"
+normal.IconActor().StaticMesh.bVisible, offers.DirectorMissions = True, []
+
 # The game uses the tracked mission's icon for one you could accept: it gets its own picture back
 tracked_one.IconGuid = NS(A=20, B=1)
 mm.colour_tracked_map_icons(viewer, "Main")
@@ -385,7 +408,7 @@ mm.colour_tracked_map_icons(viewer, None)
 assert mm.tracked_map_icons(viewer) == []
 Weak.destroyed = [stale, dlc.IconActor()]
 assert mm.tracked_map_icons(viewer) == []
-mm.hide_dlc_offers(viewer, True)
+mm.hide_offers(viewer, True, False)
 Weak.destroyed = []
 assert dlc.IconActor().StaticMesh.bVisible, "left alone"
 
@@ -428,7 +451,7 @@ first.ObjectFlags = 0x8000
 assert mm.texture("Main") is not first and len(loads) == 2 and len(keepers) == 1
 mm.attempt = lambda *_a: None
 mm.hide_dlc.value = False
-assert mm.dlc_offer_ids() == set()
+assert mm.hidden_offer_ids() == set()
 
 # The minimap and the big map have a camera each, and an icon belongs to one of them. Opening and
 # closing the map has to move it, even if the game's own function only adds it to the list.

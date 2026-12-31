@@ -17,6 +17,15 @@ assert logic.first_exit(links, "/game/prologue_p", "/Game/Far_P") == "ToSac"
 assert logic.first_exit(links, "/game/prologue_p", "/Game/Nowhere_P") is None
 assert logic.first_exit(links, "/game/prologue_p", "/Game/Prologue_P") is None
 
+# Offers: only hidden when everything there has been done before
+repeat = logic.only_a_repeat
+assert repeat([("Mission_DynastyDash_Wetlands_Repeatable_C", True)], {"Mission_DynastyDash_Wetlands_C"})
+assert not repeat([("Mission_DynastyDash_Desert_C", False)], set())
+assert not repeat([("Mission_COVSlaughter1_C", True)], set()), "an arena you haven't done"
+assert repeat([("Mission_COVSlaughter1_C", True)], {"Mission_COVSlaughter1_C"})
+assert not repeat([("Mission_COVSlaughter1_C", True), ("New_C", False)], {"Mission_COVSlaughter1_C"})
+assert not repeat([], set()) and not repeat([("", False)], set())
+
 # Looks: the main mission is always 0, side missions differ and keep theirs
 LOOKS = 17
 first = logic.pick_looks([("Cult", True), ("Gold", False), ("Bad", False)], {}, LOOKS)
